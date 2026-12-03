@@ -1,0 +1,268 @@
+'use strict';
+let PAST = false;
+
+/* ===== карточка приёма ===== */
+function mealCard(m, edit) {
+  const T = totals(m);
+  const rows = m.items.map((i, k) => '<tr><td>' + esc(cap(i.name)) + '</td><td class="n">' + (i.left > 0 ? fmtg(i.grams) + '→' + fmtg(i.grams - i.left) : fmtg(i.grams)) + ' г</td><td class="n">' + fmt(itemEaten(i)) + (i.left > 0 ? ' <s class="muted">' + fmt(itemPlan(i)) + '</s>' : '') + '</td>' + (edit ? '<td class="n"><button class="x" data-act="delitem" data-id="' + m.id + '" data-k="' + k + '">✕</button></td>' : '') + '</tr>').join('');
+  let h = '<div class="card"><h3>' + dstr(m.ts) + ' ' + tstr(m.ts) + ' · ' + ZN[m.zone] + '</h3>';
+  h += '<div class="scroll"><table><tr><th>Продукт</th><th class="n">Вес</th><th class="n">Углев., г</th>' + (edit ? '<th></th>' : '') + '</tr>' + (rows || '<tr><td colspan="4" class="muted">пока пусто</td></tr>') + '</table></div>';
+  h += '<div class="dose"><div>Углеводов в приёме: <span class="big">' + fmt(T.eat) + '</span> г' + (T.eat !== T.plan ? ' <span class="muted">(план ' + fmt(T.plan) + ')</span>' : '') + '</div>';
+  h += '<div>Инсулин по расчёту: <span class="big">' + fmt(T.dosePlan) + '</span> ед <span class="muted">(1 ед на ' + m.ratio + ' г)</span></div>';
+  if (T.eat !== T.plan) h += '<div>По съеденному: <b>' + fmt(T.doseEat) + '</b> ед</div>';
+  if (m.given != null) h += '<div>Введено: <b>' + fmt(m.given) + '</b> ед' + (m.givenTs ? ' <span class="muted">в ' + tstr(m.givenTs) + '</span>' : '') + '</div>';
+  h += '</div>';
+  m.extras.forEach(e => {
+    if (e.kind === 'food' && e.items.length) h += '<div class="ex">➕ ' + tstr(e.ts) + ' доп. еда: ' + e.items.map(i => esc(i.name) + ' ' + fmtg(i.grams) + ' г' + (i.left > 0 ? ' (съедено ' + fmtg(i.grams - i.left) + ')' : '')).join(', ') + ' — <b>' + fmt(evCarbs(e)) + ' у</b></div>';
+    if (e.kind === 'insulin') h += '<div class="ex">💉 ' + tstr(e.ts) + ' доп. инсулин: <b>' + fmt(e.units) + ' ед</b></div>';
+  });
+  if (m.extras.length) h += '<div>Всего углеводов с добавками: <b>' + fmt(T.total) + '</b> г</div>';
+  const b0 = m.bg0, b2 = m.bg2, dl = S.settings.delay / 60;
+  h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
+  h += '<div>Через ' + dl + ' ч: <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + (b2 ? bgTxt(b2) : 'ещё не наступило') + '</b>' + (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v - b0.v >= 0 ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
+  if (edit) {
+    h += '<div class="row" style="margin-top:6px"><input type="datetime-local" id="tm-' + m.id + '" value="' + dtLocal(m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>';
+    h += '<div><button class="btn g" data-act="finish">Завершить приём</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить приём</button></div>';
+  }
+  return h + '</div>';
+}
+function pastForm() {
+  return '<div class="card"><h3>Приём за прошлое время</h3><label>Дата и время</label><input type="datetime-local" id="pm-dt" value="' + dtLocal(Date.now() - 3600000) + '">' +
+    '<label>Что ел (по строке или через запятую): картошка 100 г</label><textarea id="pm-food" rows="3"></textarea>' +
+    '<div class="row"><div><label>Введено инсулина, ед (если помнишь)</label><input id="pm-ins" inputmode="decimal"></div><div><label>Сахар при приёме (если нет в Nightscout)</label><input id="pm-bg0" inputmode="decimal"></div></div>' +
+    '<label>Сахар через ' + S.settings.delay / 60 + ' ч (если нет в Nightscout)</label><input id="pm-bg2" inputmode="decimal">' +
+    '<div id="pm-err" class="lo"></div><button class="btn" data-act="pastsave">Сохранить приём</button></div>';
+}
+function zoneBanner() {
+  const z = lastCompletedZone(), A = analyze(z);
+  if (!A.total) return '';
+  return '<div class="card"><h3>Итог части суток: ' + ZN[z] + '</h3><div class="muted">' + esc(A.text) + '</div><div style="margin-top:4px"><button class="btn g" data-act="tab" data-id="an">Анализ</button></div></div>';
+}
+function viewMeal() {
+  const m = curMeal() || lastMeal();
+  let h = '<button class="btn g" data-act="pasttoggle">' + (PAST ? '✕ Закрыть' : '＋ Приём за прошлое время') + '</button>';
+  if (PAST) h += pastForm();
+  h += zoneBanner();
+  if (!m) return h + '<div class="card"><h3>Нажми 🎤 и скажи</h3><p>«Дневник диабетика, приём пищи»</p><p class="muted" style="white-space:pre-line">' + esc(HELP) + '</p></div>';
+  return h + (S.mode ? '<div class="muted" style="margin:6px 0">Режим: ' + (S.mode === 'extra' ? 'добавка к предыдущему приёму' : 'идёт приём пищи') + '</div>' : '') + mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>';
+}
+
+/* ===== сутки ===== */
+function viewDay() {
+  const key = S.day || dkey(Date.now()), D = dayData(key);
+  let h = '<div class="row" style="align-items:center"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="-1">‹</button><input type="date" id="dayin" value="' + key + '"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="1">›</button></div>';
+  h += '<div class="card"><h3>Итого за сутки</h3><div class="dose"><div>Углеводов: <span class="big">' + fmt(D.carbs) + '</span> г (приёмов: ' + D.n + ')</div>' +
+    '<div>Инсулин введено: <span class="big">' + fmt(r1(D.insRec + D.exIns)) + '</span> ед' + (D.exIns ? ' <span class="muted">(в т.ч. доп. ' + fmt(D.exIns) + ')</span>' : '') + '</div>' +
+    (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
+    '<div>Средний сахар: <b>' + fmt(D.avgBg) + '</b></div></div>' +
+    '<table><tr><th>Часть суток</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' + ZORDER.map(z => '<tr><td>' + ZN[z] + '</td><td class="n">' + fmt(D.zones[z].carbs) + '</td><td class="n">' + fmt(D.zones[z].ins) + '</td></tr>').join('') + '</table></div>';
+  h += '<div class="card"><h3>По времени</h3><div class="scroll"><table><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
+  if (!D.rows.length) h += '<tr><td colspan="5" class="muted">В этот день записей нет</td></tr>';
+  D.rows.forEach(r => {
+    if (r.type === 'meal') {
+      const m = r.m;
+      h += '<tr><td>' + tstr(m.ts) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + fmt(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
+    } else if (r.type === 'xfood') h += '<tr><td>' + tstr(r.ts) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
+    else h += '<tr><td>' + tstr(r.ts) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + fmt(r.e.units) + '</td><td></td></tr>';
+  });
+  h += '</table></div></div>';
+  const days = allDays();
+  h += '<div class="card"><h3>Все дни</h3><div class="scroll"><table><tr><th>День</th><th class="n">Приёмов</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' +
+    days.map(k => { const d = dayData(k); return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + fmt(r1(d.insRec + d.exIns)) + '</td></tr>'; }).join('') +
+    '</table></div><button class="btn" data-act="exp" data-id="meals">Экспорт приёмов CSV</button><button class="btn g" data-act="exp" data-id="days">Экспорт по дням CSV</button></div>';
+  return h;
+}
+
+/* ===== история и поиск ===== */
+function prodStats(words) {
+  const hits = S.meals.filter(m => mealHas(m, words));
+  if (!hits.length) return '';
+  const match = i => words.every(a => norm(i.name).split(' ').some(b => wmatch(a, b)));
+  const g = [], c = [], d = [], b0 = [], b2 = [], dl = [];
+  hits.forEach(m => {
+    m.items.filter(match).forEach(i => { g.push(i.grams - (i.left || 0)); c.push(itemEaten(i)); });
+    d.push(m.given != null ? m.given : totals(m).dosePlan);
+    if (m.bg0 && m.bg0.v != null) b0.push(m.bg0.v); if (m.bg2 && m.bg2.v != null) b2.push(m.bg2.v);
+    if (m.bg0 && m.bg0.v != null && m.bg2 && m.bg2.v != null) dl.push(m.bg2.v - m.bg0.v);
+  });
+  return '<div class="card"><h3>Статистика: «' + esc(words.join(' ')) + '»</h3><div>Приёмов: <b>' + hits.length + '</b></div><div>Средний вес: <b>' + fmtg(avg(g)) + ' г</b>, углеводов: <b>' + fmt(avg(c)) + '</b></div><div>Средняя доза за приём: <b>' + fmt(avg(d)) + ' ед</b></div><div>Сахар до → через ' + S.settings.delay / 60 + ' ч: <b>' + fmt(avg(b0)) + ' → ' + fmt(avg(b2)) + '</b>' + (dl.length ? ' (Δ ' + (avg(dl) >= 0 ? '+' : '') + fmt(avg(dl)) + ')' : '') + '</div></div>';
+}
+function histList() {
+  const w = norm(S.q || '').split(' ').filter(Boolean);
+  const a = S.meals.slice().sort((x, y) => y.ts - x.ts).filter(m => !w.length || mealHas(m, w));
+  return (w.length ? prodStats(w) : '') + (a.length ? a.map(m => mealCard(m, false) + '<div style="margin:-6px 0 10px"><button class="btn g" data-act="goday" data-id="' + dkey(m.ts) + '">День</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить</button></div>').join('') : '<p class="muted">Ничего нет.</p>');
+}
+function viewHist() { return '<input id="hq" placeholder="Поиск по продукту, например: булочка" value="' + esc(S.q || '') + '"><div id="hlist">' + histList() + '</div>'; }
+
+/* ===== продукты ===== */
+function foodsList() {
+  const f = norm($('#ff') ? $('#ff').value : '');
+  const a = S.foods.map((x, k) => ({ x, k })).filter(o => !f || foodNames(o.x).some(n => norm(n).includes(f)));
+  return '<table><tr><th>Продукт</th><th class="n">У на 100 г</th><th></th></tr>' + a.map(o => '<tr><td data-act="foodpick" data-k="' + o.k + '">' + esc(cap(o.x.name)) + ((o.x.alias || []).length ? '<br><span class="muted">' + esc(o.x.alias.join(', ')) + '</span>' : '') + '</td><td class="n" data-act="foodpick" data-k="' + o.k + '">' + fmtg(o.x.c100) + '</td><td class="n"><button class="x" data-act="fooddel" data-k="' + o.k + '">✕</button></td></tr>').join('') + '</table>' + (a.length ? '' : '<p class="muted">Пусто.</p>');
+}
+function viewFoods() {
+  return '<div class="card"><h3>Добавить / изменить</h3><input id="fn" placeholder="Название"><input id="fc" inputmode="decimal" placeholder="Углеводов на 100 г"><input id="fa" placeholder="Другие названия через запятую (гречка, пюре)"><button class="btn" data-act="foodsave">Сохранить</button></div>' +
+    '<div class="card"><h3>Вставить список</h3><textarea id="fbulk" rows="4" placeholder="по строке: картошка;18 или картошка 18"></textarea><button class="btn g" data-act="foodbulk">Загрузить список</button></div>' +
+    '<input id="ff" placeholder="Фильтр"><div class="card" id="flist">' + foodsList() + '</div>';
+}
+
+/* ===== анализ ===== */
+function viewAn() {
+  const st = S.settings;
+  let h = '<div class="card"><div class="muted">Оценка по приёмам за последние ' + st.anDays + ' дн. Берутся приёмы с сахаром через ' + st.delay / 60 + ' ч, без доп. еды и доп. инсулина. Целевой сахар ' + st.low + '–' + st.high + '. Это статистическая подсказка, а не назначение: любые изменения коэффициентов согласуй с врачом и вноси вручную в настройках.</div></div>';
+  ZORDER.forEach(z => {
+    const A = analyze(z);
+    h += '<div class="card"><h3>' + cap(ZN[z]) + ' · сейчас 1 ед на ' + fmtg(A.cur) + ' г</h3>';
+    h += '<div>Приёмов в выборке: <b>' + A.n + '</b> из ' + A.total + (A.n ? ' · в цели ' + A.ok + ', ниже ' + A.lo + ', выше ' + A.hi : '') + '</div>';
+    if (A.avgDelta != null) h += '<div>Средний сдвиг сахара за ' + st.delay / 60 + ' ч: <b>' + (A.avgDelta >= 0 ? '+' : '') + fmt(A.avgDelta) + '</b></div>';
+    if (A.med != null) h += '<div>В цели были приёмы с ~<b>' + fmtg(A.med) + ' г</b> на 1 ед (медиана)</div>';
+    h += '<div class="dose">' + esc(A.text) + '</div></div>';
+  });
+  return h;
+}
+
+/* ===== настройки ===== */
+function viewSet() {
+  const s = S.settings, c = S.cloud;
+  const f = (k, l, v, t) => '<label>' + l + '</label><input data-set="' + k + '"' + (t ? ' type="' + t + '"' : '') + ' value="' + esc(v) + '">';
+  let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес', s.url) + f('token', 'Токен', s.token) + '<button class="btn" data-act="nstest">Проверить</button></div>';
+  h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
+  h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
+  h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + '</div>';
+  h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
+  h += '<div class="card"><h3>Облако (история по пользователю)</h3>' + f('cloud.url', 'Адрес проекта Supabase', c.url) + f('cloud.key', 'Ключ anon public', c.key) + f('cloud.email', 'Почта', c.email) +
+    '<label>Пароль</label><input id="cpw" type="password" autocomplete="off">';
+  h += c.session ? '<div class="ok" style="margin:6px 0">Вход выполнен: ' + esc(c.email) + '</div><button class="btn" data-act="cloudsync">Синхронизировать</button><button class="btn g" data-act="cloudout">Выйти</button>'
+    : '<button class="btn" data-act="cloudin">Войти</button><button class="btn g" data-act="cloudup">Регистрация</button>';
+  h += '<div class="muted" style="margin-top:6px">' + esc(CLOUDMSG || (c.session ? '' : 'Без входа данные хранятся только на телефоне.')) + '</div></div>';
+  return h;
+}
+function render() {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('a', b.dataset.id === S.tab));
+  const v = { meal: viewMeal, day: viewDay, hist: viewHist, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
+  $('#view').innerHTML = v();
+}
+
+/* ===== экспорт ===== */
+function csvOut(H, rows) { return [H].concat(rows).map(r => r.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';')).join('\r\n'); }
+function mealRow(m) {
+  const T = totals(m);
+  return { m, T, foods: m.items.map(i => i.name + ' ' + fmtg(i.grams) + (i.left > 0 ? '(−' + fmtg(i.left) + ')' : '') + ' г').join(', '),
+    ex: m.extras.filter(e => e.kind === 'food' && e.items.length).map(e => e.items.map(i => i.name + ' ' + fmtg(i.grams) + ' г').join(', ')).join('; ') };
+}
+function exportCsv(kind) {
+  let csv;
+  if (kind === 'days') csv = csvOut(['Дата', 'Приёмов', 'Углеводы, г', 'Инсулин введено, ед', 'Доп. инсулин, ед', 'Инсулин по расчёту без записи, ед', 'Средний сахар'], allDays().slice().reverse().map(k => { const d = dayData(k); return [k.split('-').reverse().join('.'), d.n, fmtc(d.carbs), fmtc(d.insRec + d.exIns), fmtc(d.exIns), fmtc(d.insPlanOnly), fmtc(d.avgBg)]; }));
+  else csv = csvOut(['Дата', 'Время', 'Период', 'Продукты', 'Углеводы съедено, г', 'Углеводы по плану, г', 'г на 1 ед', 'Доза расчётная, ед', 'Доза по съеденному, ед', 'Введено, ед', 'Время укола', 'Доп. еда', 'Доп. углеводы, г', 'Доп. инсулин, ед', 'Сахар при приёме', 'Сахар через N ч', 'Изменение'],
+    S.meals.slice().sort((a, b) => a.ts - b.ts).map(m => { const r = mealRow(m), T = r.T; return [dstr(m.ts), tstr(m.ts), ZN[m.zone], r.foods, fmtc(T.eat), fmtc(T.plan), m.ratio, fmtc(T.dosePlan), fmtc(T.doseEat), fmtc(m.given), m.givenTs ? tstr(m.givenTs) : '', r.ex, fmtc(T.exC), fmtc(T.exI), fmtc(m.bg0 && m.bg0.v), fmtc(m.bg2 && m.bg2.v), (m.bg0 && m.bg2 && m.bg0.v != null && m.bg2.v != null) ? fmtc(m.bg2.v - m.bg0.v) : '']; }));
+  const d = new Date(), name = 'diabet_' + kind + '_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.csv';
+  if (window.Android && Android.saveFile) Android.saveFile(name, csv);
+  else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+}
+
+/* ===== события ===== */
+const numv = s => { const n = parseFloat(String(s).replace(',', '.')); return isNaN(n) ? null : n; };
+async function pastSave() {
+  const err = $('#pm-err'), dt = $('#pm-dt').value;
+  if (!dt) { err.textContent = 'Укажи дату и время.'; return; }
+  const ts = new Date(dt).getTime();
+  if (isNaN(ts) || ts > Date.now()) { err.textContent = 'Время должно быть в прошлом.'; return; }
+  const r = resolveSegs(splitSegs($('#pm-food').value));
+  if (r.errs.length) { err.innerHTML = r.errs.map(esc).join('<br>') + '<br>Добавь продукт на вкладке «Продукты» и повтори.'; return; }
+  if (!r.items.length) { err.textContent = 'Напиши, что ел.'; return; }
+  const m = mkMeal(ts); m.items = r.items;
+  const ins = numv($('#pm-ins').value); if (ins != null) { m.given = ins; m.givenTs = ts; }
+  const b0 = numv($('#pm-bg0').value), b2 = numv($('#pm-bg2').value);
+  if (b0 != null) m.bg0 = { v: b0, ts, dir: '' };
+  if (b2 != null) m.bg2 = { v: b2, ts: ts + S.settings.delay * 60000, dir: '' };
+  S.cur = m.id; S.mode = null; PAST = false; save(); render();
+  const need0 = b0 == null, need2 = b2 == null && ts + S.settings.delay * 60000 <= Date.now();
+  if (need0 || need2) {
+    if (need0) { try { const e = await nsAt(ts); if (e) m.bg0 = e; } catch (x) {} }
+    if (need2) { try { const e = await nsAt(ts + S.settings.delay * 60000); if (e) m.bg2 = e; } catch (x) {} }
+    save(); render();
+  }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if (!b) return;
+  const a = b.dataset.act, id = b.dataset.id, k = b.dataset.k;
+  if (a === 'tab') { S.tab = id; save(); render(); }
+  else if (a === 'finish') finishCmd();
+  else if (a === 'pasttoggle') { PAST = !PAST; render(); }
+  else if (a === 'pastsave') pastSave();
+  else if (a === 'settime') {
+    const m = S.meals.find(x => String(x.id) === id), v = $('#tm-' + id).value, ts = new Date(v).getTime();
+    if (!m || isNaN(ts) || ts > Date.now()) return;
+    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null; m.bg2 = null; if (m.given != null && m.givenTs) m.givenTs = ts;
+    save(); render(); fillBg(m, false).then(render);
+  }
+  else if (a === 'delitem') { const m = S.meals.find(x => String(x.id) === id); m.items.splice(+k, 1); save(); render(); }
+  else if (a === 'delmeal') {
+    if (b.dataset.sure) { S.meals = S.meals.filter(x => String(x.id) !== id); if (String(S.cur) === id) { S.cur = null; S.mode = null; } save(); render(); }
+    else { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; }
+  }
+  else if (a === 'goday') { S.day = id; S.tab = 'day'; save(); render(); }
+  else if (a === 'dayshift') { const d = new Date((S.day || dkey(Date.now())) + 'T12:00:00'); d.setDate(d.getDate() + (+id)); S.day = dkey(d.getTime()); save(); render(); }
+  else if (a === 'foodsave') {
+    const n = $('#fn').value.trim(), c = numv($('#fc').value);
+    if (!n || c == null) return;
+    const al = $('#fa').value.split(',').map(x => x.trim()).filter(Boolean), nn = norm(n);
+    const f = S.foods.find(x => norm(x.name) === nn);
+    if (f) { f.c100 = c; f.alias = al; } else S.foods.push({ id: slug(n), name: n.toLowerCase(), c100: c, alias: al });
+    S.foods.sort((x, y) => x.name.localeCompare(y.name, 'ru')); save(); render();
+  }
+  else if (a === 'foodbulk') {
+    $('#fbulk').value.split(/\n/).forEach(line => {
+      const m = line.trim().match(/^(.*?)[\s;:\t]+(\d+(?:[.,]\d+)?)\s*$/); if (!m) return;
+      const nn = norm(m[1]); if (!nn) return; const c = numv(m[2]);
+      const f = S.foods.find(x => norm(x.name) === nn); if (f) f.c100 = c; else S.foods.push({ id: slug(m[1]), name: m[1].trim().toLowerCase(), c100: c, alias: [] });
+    });
+    S.foods.sort((x, y) => x.name.localeCompare(y.name, 'ru')); save(); render();
+  }
+  else if (a === 'foodpick') { const f = S.foods[+k]; $('#fn').value = f.name; $('#fc').value = String(f.c100).replace('.', ','); $('#fa').value = (f.alias || []).join(', '); }
+  else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); }
+  else if (a === 'exp') exportCsv(id);
+  else if (a === 'nstest') sugarCmd();
+  else if (a === 'cloudin' || a === 'cloudup') {
+    CLOUDMSG = 'Подключаюсь…'; render();
+    try { await cloudLogin(S.cloud.email.trim(), $('#cpw').value, a === 'cloudup'); } catch (err) { CLOUDMSG = String(err.message || err); }
+    render();
+  }
+  else if (a === 'cloudsync') { CLOUDMSG = 'Синхронизирую…'; render(); syncNow(); }
+  else if (a === 'cloudout') { cloudLogout(); render(); }
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'hq') { S.q = e.target.value; save(); $('#hlist').innerHTML = histList(); }
+  if (e.target.id === 'ff') $('#flist').innerHTML = foodsList();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'dayin') { if (e.target.value) { S.day = e.target.value; save(); render(); } return; }
+  const k = e.target.dataset.set; if (!k) return;
+  const v = e.target.value.trim();
+  if (k === 'url' || k === 'token') S.settings[k] = v;
+  else if (k.startsWith('cloud.')) S.cloud[k.slice(6)] = v;
+  else {
+    const n = numv(v); if (n == null || n <= 0) { render(); return; }
+    if (k.startsWith('ratio.')) S.settings.ratio[k.slice(6)] = n;
+    else if (k.startsWith('zones.')) {
+      const z = Object.assign({}, S.settings.zones); z[k.slice(6)] = Math.round(n);
+      if (!(z.m < z.d && z.d < z.e && z.e <= 23)) { render(); return; }
+      S.settings.zones = z;
+    } else S.settings[k] = n;
+  }
+  save();
+});
+$('#mic').addEventListener('click', () => { if (listening && window.Android && Android.stopListening) Android.stopListening(); else startMic(); });
+$('#send').addEventListener('click', () => handle($('#cmd').value));
+$('#cmd').addEventListener('keydown', e => { if (e.key === 'Enter') handle($('#cmd').value); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { check2h(); syncNow(); } });
+
+/* ===== запуск ===== */
+if (!S.seeded) {
+  SEED.forEach(x => { if (!S.foods.some(f => f.id === slug(x[0]))) S.foods.push({ id: slug(x[0]), name: x[0], c100: x[1], alias: x[2] }); });
+  S.seeded = true;
+}
+initSig(); save();
+render(); check2h(); syncNow();
+setInterval(check2h, 60000);
+setInterval(syncNow, 90000);

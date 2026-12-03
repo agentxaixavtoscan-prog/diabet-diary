@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Дневник диабетика</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:system-ui,-apple-system,Roboto,sans-serif;background:#f4f6f8;color:#1b1f23;font-size:16px}
+header{position:fixed;top:0;left:0;right:0;background:#1e88e5;color:#fff;z-index:5;padding-top:env(safe-area-inset-top,0)}
+header h1{margin:0;font-size:17px;padding:8px 12px 2px}
+#tabs{display:flex;overflow-x:auto}
+#tabs button{flex:1;min-width:58px;background:none;border:0;color:#cfe5fb;padding:8px 4px;font-size:14px;border-bottom:3px solid transparent}
+#tabs button.a{color:#fff;border-bottom-color:#fff;font-weight:600}
+main{padding:calc(86px + env(safe-area-inset-top,0)) 10px 170px}
+footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #d5dbe1;padding:6px 10px calc(8px + env(safe-area-inset-bottom,0));z-index:5}
+#say{font-size:14px;white-space:pre-line;max-height:84px;overflow:auto;color:#33404d;min-height:18px;margin-bottom:6px}
+.bar{display:flex;gap:8px;align-items:center}
+#cmd{flex:1;padding:10px;border:1px solid #c6cdd4;border-radius:10px;font-size:15px;min-width:0}
+#send{width:44px;height:44px;border-radius:50%;border:0;background:#e3eaf1;font-size:18px}
+#mic{width:64px;height:64px;border-radius:50%;border:0;background:#e53935;color:#fff;font-size:28px;box-shadow:0 2px 6px #0004}
+#mic.on{background:#43a047;animation:p 1s infinite}
+@keyframes p{50%{transform:scale(1.1)}}
+.card{background:#fff;border-radius:12px;padding:10px 12px;margin-bottom:10px;box-shadow:0 1px 3px #0002}
+.card h3{margin:0 0 6px;font-size:16px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:5px 4px;border-bottom:1px solid #e6eaee;text-align:left;vertical-align:top}
+th{font-size:12px;color:#5b6773}
+td.n,th.n{text-align:right;white-space:nowrap}
+tr[data-act]{cursor:pointer}
+.big{font-size:18px;font-weight:700}
+.dose{background:#e8f5e9;border-radius:8px;padding:6px 8px;margin:6px 0}
+.ex{background:#fff8e1;border-radius:8px;padding:4px 8px;margin:4px 0;font-size:14px}
+.muted{color:#6b7782;font-size:13px}
+.x{border:0;background:none;color:#c62828;font-size:16px;padding:0 6px}
+.btn{border:0;background:#1e88e5;color:#fff;border-radius:8px;padding:9px 14px;font-size:15px;margin:3px 3px 3px 0}
+.btn.g{background:#e3eaf1;color:#1b1f23}
+input,textarea,select{font-size:15px;padding:8px;border:1px solid #c6cdd4;border-radius:8px;width:100%;margin:3px 0}
+label{font-size:13px;color:#5b6773;display:block;margin-top:6px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.scroll{overflow-x:auto}
+.lo{color:#c62828;font-weight:600}.hi{color:#ef6c00;font-weight:600}.ok{color:#2e7d32;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>Дневник диабетика</h1>
+  <div id="tabs">
+    <button data-act="tab" data-id="meal">Приём</button>
+    <button data-act="tab" data-id="day">Сутки</button>
+    <button data-act="tab" data-id="hist">История</button>
+    <button data-act="tab" data-id="foods">Продукты</button>
+    <button data-act="tab" data-id="an">Анализ</button>
+    <button data-act="tab" data-id="set">⚙</button>
+  </div>
+</header>
+<main id="view"></main>
+<footer>
+  <div id="say"></div>
+  <div class="bar">
+    <input id="cmd" placeholder="или напиши команду" autocomplete="off">
+    <button id="send">➤</button>
+    <button id="mic">🎤</button>
+  </div>
+</footer>
+<script src="core.js"></script>
+<script src="cmd.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
