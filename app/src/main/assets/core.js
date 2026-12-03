@@ -18,7 +18,7 @@ const DEF = () => ({
     ratio: { morning: 16, day: 24, evening: 24, night: 24 },
     low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5
   },
-  cloud: { url: '', key: '', email: '', session: null, since: 0, lastUid: '' },
+  cloud: { url: 'https://gaftrgqfiqnhjkvsevki.supabase.co', key: 'sb_publishable_R2C_qLHDGz2seGjDZdr1zg_qbv9DaUd', email: '', session: null, since: 0, lastUid: '' },
   foods: [], meals: [], cur: null, mode: null, extra: null, tab: 'meal', q: '', day: '',
   dirty: {}, tomb: [], seeded: false, su: 0
 });
