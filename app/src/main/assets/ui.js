@@ -1,17 +1,21 @@
 'use strict';
-let PAST = false;
+let PAST = false, OTPSENT = false;
 let UPD = null, UPDMSG = '';
 const appVer = () => (window.Android && Android.appVersion) ? Android.appVersion() : 'веб';
 window.onUpdate = (code, url) => { UPD = { code, url }; UPDMSG = 'Доступна версия ' + code; render(); };
-window.onUpdateMsg = m => { UPDMSG = m; render(); };
+window.onUpdateMsg = m => { UPDMSG = m; $('#say').textContent = m; render(); };
 function renderUpd() {
   const u = $('#upd'); if (!u) return;
   if (UPD) { u.style.display = 'block'; u.innerHTML = 'Доступна новая версия (' + UPD.code + '). <button class="btn" data-act="doupd">Обновить</button>'; }
   else u.style.display = 'none';
 }
 function checkUpdate(manual) {
-  if (window.Android && Android.checkUpdate) Android.checkUpdate(!!manual);
+  if (window.Android && Android.checkUpdate) Android.checkUpdate(!!manual, false);
   else if (manual) { UPDMSG = 'Обновление работает только в приложении'; render(); }
+}
+function updateNow() {
+  if (window.Android && Android.checkUpdate) { UPDMSG = 'Проверяю обновление…'; $('#say').textContent = UPDMSG; Android.checkUpdate(true, true); }
+  else $('#say').textContent = 'Обновление работает только в приложении';
 }
 function setupHint() {
   const miss = [];
@@ -21,25 +25,30 @@ function setupHint() {
 }
 
 /* ===== карточка приёма ===== */
+function extraEditor(m, e) {
+  return '<div class="ex row injection">💉 Подколка<input type="datetime-local" aria-label="Дата и время подколки" id="et-' + m.id + '-' + e.id + '" value="' + dtLocal(e.ts) + '"><input aria-label="Доза подколки в единицах" id="eu-' + m.id + '-' + e.id + '" inputmode="decimal" value="' + unitsText(e.units) + '" style="max-width:70px"><button class="btn g" style="flex:0 0 auto" data-act="saveex" data-id="' + m.id + '" data-k="' + e.id + '" aria-label="Сохранить подколку">Сохранить</button><button class="x" data-act="delex" data-id="' + m.id + '" data-k="' + e.id + '">✕</button></div>';
+}
 function mealCard(m, edit) {
+  if (m.injectionOnly) return '<div class="card"><h3>Подколки</h3>' + m.extras.map(e => extraEditor(m, e)).join('') + '</div>';
   const T = totals(m);
   const rows = m.items.map((i, k) => '<tr><td>' + esc(cap(i.name)) + '</td><td class="n">' + (i.left > 0 ? fmtg(i.grams) + '→' + fmtg(i.grams - i.left) : fmtg(i.grams)) + ' г</td><td class="n">' + fmt(itemEaten(i)) + (i.left > 0 ? ' <s class="muted">' + fmt(itemPlan(i)) + '</s>' : '') + '</td>' + (edit ? '<td class="n"><button class="x" data-act="delitem" data-id="' + m.id + '" data-k="' + k + '">✕</button></td>' : '') + '</tr>').join('');
-  let h = '<div class="card"><h3>' + dstr(m.ts) + ' ' + tstr(m.ts) + ' · ' + ZN[m.zone] + '</h3>';
+  let h = '<div class="card"><h3>' + dstr(m.ts) + ' ' + tstr(m.ts) + ' · ' + (m.injectionOnly ? 'Инсулин' : ZN[m.zone]) + '</h3>';
   h += '<div class="scroll"><table><tr><th>Продукт</th><th class="n">Вес</th><th class="n">Углев., г</th>' + (edit ? '<th></th>' : '') + '</tr>' + (rows || '<tr><td colspan="4" class="muted">пока пусто</td></tr>') + '</table></div>';
   h += '<div class="dose"><div>Углеводов в приёме: <span class="big">' + fmt(T.eat) + '</span> г' + (T.eat !== T.plan ? ' <span class="muted">(план ' + fmt(T.plan) + ')</span>' : '') + '</div>';
   h += '<div>Инсулин по расчёту: <span class="big">' + fmt(T.dosePlan) + '</span> ед ' + (ratioOf(m) ? '<span class="muted">(1 ед на ' + ratioOf(m) + ' г)</span>' : '<span class="lo">задай коэффициент в ⚙</span>') + '</div>';
   if (T.eat !== T.plan) h += '<div>По съеденному: <b>' + fmt(T.doseEat) + '</b> ед</div>';
-  if (m.given != null) h += '<div>Введено: <b>' + fmt(m.given) + '</b> ед' + (m.givenTs ? ' <span class="muted">в ' + tstr(m.givenTs) + '</span>' : '') + '</div>';
+  if (m.given != null) h += '<div>Введено: <b>' + unitsText(m.given) + '</b> ед' + (m.givenTs ? ' <span class="muted">в ' + tstr(m.givenTs) + '</span>' : '') + '</div>';
   h += '</div>';
+  if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
   m.extras.forEach(e => {
     if (e.kind === 'food' && e.items.length) h += '<div class="ex">➕ ' + tstr(e.ts) + ' доп. еда: ' + e.items.map(i => esc(i.name) + ' ' + fmtg(i.grams) + ' г' + (i.left > 0 ? ' (съедено ' + fmtg(i.grams - i.left) + ')' : '')).join(', ') + ' — <b>' + fmt(evCarbs(e)) + ' у</b></div>';
-    if (e.kind === 'insulin') h += '<div class="ex">💉 ' + tstr(e.ts) + ' доп. инсулин: <b>' + fmt(e.units) + ' ед</b></div>';
+    if (e.kind === 'insulin') h += extraEditor(m, e);
   });
   if (m.extras.length) h += '<div>Всего углеводов с добавками: <b>' + fmt(T.total) + '</b> г</div>';
   const b0 = m.bg0, b2 = m.bg2, dl = S.settings.delay / 60;
   h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
   h += '<div>Через ' + dl + ' ч: <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + (b2 ? bgTxt(b2) : 'ещё не наступило') + '</b>' + (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v - b0.v >= 0 ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
-  if (edit) {
+  if (edit && !m.injectionOnly) {
     h += '<div class="row" style="margin-top:6px"><input type="datetime-local" id="tm-' + m.id + '" value="' + dtLocal(m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>';
     h += '<div><button class="btn g" data-act="finish">Завершить приём</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить приём</button></div>';
   }
@@ -72,23 +81,23 @@ function viewDay() {
   const key = S.day || dkey(Date.now()), D = dayData(key);
   let h = '<div class="row" style="align-items:center"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="-1">‹</button><input type="date" id="dayin" value="' + key + '"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="1">›</button></div>';
   h += '<div class="card"><h3>Итого за сутки</h3><div class="dose"><div>Углеводов: <span class="big">' + fmt(D.carbs) + '</span> г (приёмов: ' + D.n + ')</div>' +
-    '<div>Инсулин введено: <span class="big">' + fmt(r1(D.insRec + D.exIns)) + '</span> ед' + (D.exIns ? ' <span class="muted">(в т.ч. доп. ' + fmt(D.exIns) + ')</span>' : '') + '</div>' +
+    '<div>Инсулин введено: <span class="big">' + unitsText(D.insRec + D.exIns) + '</span> ед' + (D.exIns ? ' <span class="muted">(в т.ч. доп. ' + unitsText(D.exIns) + ')</span>' : '') + '</div>' +
     (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
     '<div>Средний сахар: <b>' + fmt(D.avgBg) + '</b></div></div>' +
-    '<table><tr><th>Часть суток</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' + ZORDER.map(z => '<tr><td>' + ZN[z] + '</td><td class="n">' + fmt(D.zones[z].carbs) + '</td><td class="n">' + fmt(D.zones[z].ins) + '</td></tr>').join('') + '</table></div>';
+    '<table><tr><th>Часть суток</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' + ZORDER.map(z => '<tr><td>' + ZN[z] + '</td><td class="n">' + fmt(D.zones[z].carbs) + '</td><td class="n">' + unitsText(D.zones[z].ins) + '</td></tr>').join('') + '</table></div>';
   h += '<div class="card"><h3>По времени</h3><div class="scroll"><table><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
   if (!D.rows.length) h += '<tr><td colspan="5" class="muted">В этот день записей нет</td></tr>';
   D.rows.forEach(r => {
     if (r.type === 'meal') {
       const m = r.m;
-      h += '<tr><td>' + tstr(m.ts) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + fmt(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
+      h += '<tr><td>' + tstr(m.ts) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
     } else if (r.type === 'xfood') h += '<tr><td>' + tstr(r.ts) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
-    else h += '<tr><td>' + tstr(r.ts) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + fmt(r.e.units) + '</td><td></td></tr>';
+    else h += '<tr><td>' + tstr(r.ts) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td></td></tr>';
   });
   h += '</table></div></div>';
   const days = allDays();
   h += '<div class="card"><h3>Все дни</h3><div class="scroll"><table><tr><th>День</th><th class="n">Приёмов</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' +
-    days.map(k => { const d = dayData(k); return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + fmt(r1(d.insRec + d.exIns)) + '</td></tr>'; }).join('') +
+    days.map(k => { const d = dayData(k); return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + unitsText(d.insRec + d.exIns) + '</td></tr>'; }).join('') +
     '</table></div><button class="btn" data-act="exp" data-id="meals">Экспорт приёмов CSV</button><button class="btn g" data-act="exp" data-id="days">Экспорт по дням CSV</button></div>';
   return h;
 }
@@ -145,17 +154,19 @@ function viewAn() {
 function viewSet() {
   const s = S.settings, c = S.cloud;
   const f = (k, l, v, t) => '<label>' + l + '</label><input data-set="' + k + '"' + (t ? ' type="' + t + '"' : '') + ' value="' + esc(v == null ? '' : v) + '">';
-  let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес', s.url) + f('token', 'Токен', s.token) + '<button class="btn" data-act="nstest">Проверить</button></div>';
+  let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес своего сервера (https://…)', s.url, 'url') + f('token', 'Токен доступа Nightscout', s.token, 'password') + f('secret', 'или API-ключ (API_SECRET)', s.secret, 'password') + '<button class="btn" data-act="nstest">Проверить</button></div>';
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
   h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
   h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
-  h += '<div class="card"><h3>Облако (история по пользователю)</h3>' + f('cloud.url', 'Адрес проекта Supabase', c.url) + f('cloud.key', 'Ключ anon public', c.key) + f('cloud.email', 'Почта', c.email) +
-    '<label>Пароль</label><input id="cpw" type="password" autocomplete="off">';
-  h += c.session ? '<div class="ok" style="margin:6px 0">Вход выполнен: ' + esc(c.email) + '</div><button class="btn" data-act="cloudsync">Синхронизировать</button><button class="btn g" data-act="cloudout">Выйти</button>'
-    : '<button class="btn" data-act="cloudin">Войти</button><button class="btn g" data-act="cloudup">Регистрация</button>';
+  h += '<div class="card"><h3>Облако (история по пользователю)</h3>';
+  if (c.session) h += '<div class="ok" style="margin:6px 0">Вход выполнен: ' + esc(c.email) + '</div><button class="btn" data-act="cloudsync">Синхронизировать</button><button class="btn g" data-act="cloudout">Выйти</button>';
+  else {
+    h += f('cloud.email', 'Твоя электронная почта', c.email, 'email') + '<button class="btn" data-act="otpsend">Получить код на почту</button>';
+    if (OTPSENT) h += '<label>Код или ссылка из письма</label><input id="cotp" autocomplete="one-time-code"><button class="btn" data-act="otpverify">Войти</button>';
+  }
   h += '<div class="muted" style="margin-top:6px">' + esc(CLOUDMSG || (c.session ? '' : 'Без входа данные хранятся только на телефоне.')) + '</div></div>';
-  h += '<div class="card"><h3>Версия</h3><div>Установлена: <b>' + esc(appVer()) + '</b></div><button class="btn g" data-act="chkupd">Проверить обновление</button><div class="muted" style="margin-top:6px">' + esc(UPDMSG) + '</div></div>';
+  h += '<div class="card"><h3>Версия</h3><div>Установлена: <b>' + esc(appVer()) + '</b></div><button class="btn" data-act="updnow">⟳ Обновить сейчас</button><div class="muted" style="margin-top:6px">' + esc(UPDMSG) + '</div></div>';
   return h;
 }
 function render() {
@@ -174,16 +185,16 @@ function mealRow(m) {
 }
 function exportCsv(kind) {
   let csv;
-  if (kind === 'days') csv = csvOut(['Дата', 'Приёмов', 'Углеводы, г', 'Инсулин введено, ед', 'Доп. инсулин, ед', 'Инсулин по расчёту без записи, ед', 'Средний сахар'], allDays().slice().reverse().map(k => { const d = dayData(k); return [k.split('-').reverse().join('.'), d.n, fmtc(d.carbs), fmtc(d.insRec + d.exIns), fmtc(d.exIns), fmtc(d.insPlanOnly), fmtc(d.avgBg)]; }));
+  if (kind === 'days') csv = csvOut(['Дата', 'Приёмов', 'Углеводы, г', 'Инсулин введено, ед', 'Доп. инсулин, ед', 'Инсулин по расчёту без записи, ед', 'Средний сахар'], allDays().slice().reverse().map(k => { const d = dayData(k); return [k.split('-').reverse().join('.'), d.n, fmtc(d.carbs), unitsText(d.insRec + d.exIns), unitsText(d.exIns), fmtc(d.insPlanOnly), fmtc(d.avgBg)]; }));
   else csv = csvOut(['Дата', 'Время', 'Период', 'Продукты', 'Углеводы съедено, г', 'Углеводы по плану, г', 'г на 1 ед', 'Доза расчётная, ед', 'Доза по съеденному, ед', 'Введено, ед', 'Время укола', 'Доп. еда', 'Доп. углеводы, г', 'Доп. инсулин, ед', 'Сахар при приёме', 'Сахар через N ч', 'Изменение'],
-    S.meals.slice().sort((a, b) => a.ts - b.ts).map(m => { const r = mealRow(m), T = r.T; return [dstr(m.ts), tstr(m.ts), ZN[m.zone], r.foods, fmtc(T.eat), fmtc(T.plan), ratioOf(m), fmtc(T.dosePlan), fmtc(T.doseEat), fmtc(m.given), m.givenTs ? tstr(m.givenTs) : '', r.ex, fmtc(T.exC), fmtc(T.exI), fmtc(m.bg0 && m.bg0.v), fmtc(m.bg2 && m.bg2.v), (m.bg0 && m.bg2 && m.bg0.v != null && m.bg2.v != null) ? fmtc(m.bg2.v - m.bg0.v) : '']; }));
+    S.meals.slice().sort((a, b) => a.ts - b.ts).map(m => { const r = mealRow(m), T = r.T; return [dstr(m.ts), tstr(m.ts), ZN[m.zone], r.foods, fmtc(T.eat), fmtc(T.plan), ratioOf(m), fmtc(T.dosePlan), fmtc(T.doseEat), (m.given == null ? '' : unitsText(m.given)), m.givenTs ? tstr(m.givenTs) : '', r.ex, fmtc(T.exC), unitsText(T.exI), fmtc(m.bg0 && m.bg0.v), fmtc(m.bg2 && m.bg2.v), (m.bg0 && m.bg2 && m.bg0.v != null && m.bg2.v != null) ? fmtc(m.bg2.v - m.bg0.v) : '']; }));
   const d = new Date(), name = 'diabet_' + kind + '_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.csv';
   if (window.Android && Android.saveFile) Android.saveFile(name, csv);
   else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 }
 
 /* ===== события ===== */
-const numv = s => { const n = parseFloat(String(s).replace(',', '.')); return isNaN(n) ? null : n; };
+const numv = s => { const v = String(s).trim().replace(',', '.'); return /^\d+(?:\.\d+)?$/.test(v) ? Number(v) : null; };
 async function pastSave() {
   const err = $('#pm-err'), dt = $('#pm-dt').value;
   if (!dt) { err.textContent = 'Укажи дату и время.'; return; }
@@ -215,7 +226,7 @@ document.addEventListener('click', async e => {
   else if (a === 'settime') {
     const m = S.meals.find(x => String(x.id) === id), v = $('#tm-' + id).value, ts = new Date(v).getTime();
     if (!m || isNaN(ts) || ts > Date.now()) return;
-    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null; m.bg2 = null; if (m.given != null && m.givenTs) m.givenTs = ts;
+    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null; m.bg2 = null;
     save(); render(); fillBg(m, false).then(render);
   }
   else if (a === 'delitem') { const m = S.meals.find(x => String(x.id) === id); m.items.splice(+k, 1); save(); render(); }
@@ -245,13 +256,40 @@ document.addEventListener('click', async e => {
   else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); }
   else if (a === 'exp') exportCsv(id);
   else if (a === 'chkupd') checkUpdate(true);
-  else if (a === 'doupd') { if (UPD && window.Android && Android.installUpdate) Android.installUpdate(UPD.url); }
-  else if (a === 'nstest') sugarCmd();
-  else if (a === 'cloudin' || a === 'cloudup') {
-    CLOUDMSG = 'Подключаюсь…'; render();
-    try { await cloudLogin(S.cloud.email.trim(), $('#cpw').value, a === 'cloudup'); } catch (err) { CLOUDMSG = String(err.message || err); }
+  else if (a === 'doupd') { updateNow(); }
+  else if (a === 'updnow') updateNow();
+  else if (a === 'savegiven') {
+    const m = S.meals.find(x => String(x.id) === id), u = numv($('#gu-' + id).value), ts = new Date($('#gt-' + id).value).getTime();
+    if (!m) return;
+    if (!$('#gu-' + id).value.trim()) { m.given = null; m.givenTs = null; }
+    else {
+      if (!Number.isFinite(u) || u <= 0 || Math.abs(u * 1000 - Math.round(u * 1000)) > 1e-8 || !Number.isFinite(ts) || ts > Date.now()) return say('Проверь дозу и время укола.');
+      m.given = u; m.givenTs = ts;
+    }
+    save(); render();
+  }
+  else if (a === 'saveex') {
+    const m = S.meals.find(x => String(x.id) === id), ev = m && m.extras.find(x => String(x.id) === k);
+    if (!ev) return;
+    const u = numv($('#eu-' + id + '-' + k).value), ts = new Date($('#et-' + id + '-' + k).value).getTime();
+    if (!Number.isFinite(u) || u <= 0 || Math.abs(u * 1000 - Math.round(u * 1000)) > 1e-8 || !Number.isFinite(ts) || ts > Date.now()) return say('Проверь дозу и время подколки.');
+    ev.units = u; ev.ts = ts;
+    save(); render();
+  }
+  else if (a === 'delex') { const m = S.meals.find(x => String(x.id) === id); if (m) { m.extras = m.extras.filter(x => String(x.id) !== k); if (m.injectionOnly && !m.extras.length) S.meals = S.meals.filter(x => x !== m); } save(); render(); }
+  else if (a === 'otpsend') {
+    const em = $('[data-set="cloud.email"]').value.trim(); if (!em) return;
+    S.cloud.email = em; save(); CLOUDMSG = 'Отправляю код…'; render();
+    try { await otpSend(em); OTPSENT = true; CLOUDMSG = 'Проверь ' + em + '. Введи код или скопируй ссылку входа из письма и вставь ниже.'; } catch (err) { CLOUDMSG = String(err.message || err); }
     render();
   }
+  else if (a === 'otpverify') {
+    const em = S.cloud.email, code = $('#cotp').value.trim(); if (!em || !code) return;
+    CLOUDMSG = 'Проверяю код…'; render();
+    try { await otpVerify(em, code); OTPSENT = false; } catch (err) { CLOUDMSG = String(err.message || err); }
+    render();
+  }
+  else if (a === 'nstest') sugarCmd();
   else if (a === 'cloudsync') { CLOUDMSG = 'Синхронизирую…'; render(); syncNow(); }
   else if (a === 'cloudout') { cloudLogout(); render(); }
 });
@@ -263,7 +301,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'dayin') { if (e.target.value) { S.day = e.target.value; save(); render(); } return; }
   const k = e.target.dataset.set; if (!k) return;
   const v = e.target.value.trim();
-  if (k === 'url' || k === 'token') S.settings[k] = v;
+  if (k === 'url' || k === 'token' || k === 'secret') S.settings[k] = v;
   else if (k.startsWith('cloud.')) S.cloud[k.slice(6)] = v;
   else {
     const n = numv(v); if (n == null || n <= 0) { render(); return; }

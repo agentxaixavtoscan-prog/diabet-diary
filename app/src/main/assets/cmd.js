@@ -1,5 +1,5 @@
 'use strict';
-const HELP = 'Команды:\n• «Дневник диабетика, приём пищи» — начать\n• «картошка 100 грамм» — добавить еду\n• «всё» — закончить приём\n• «приём пищи вчера в 18 30» — за прошлое время\n• «не доел 50 грамм картошки» / «30 процентов каши»\n• «добавь в предыдущий приём» + еда — если сахар упал\n• «подколол 3 единицы» / «подколол ещё 1,5 единицы»\n• «запиши углеводы на 100 грамм»\n• «найди булочка» — история по продукту\n• «сахар», «сутки», «анализ», «экспорт»';
+const HELP = 'Команды:\n• «Дневник диабетика, приём пищи» — начать\n• «картошка 100 грамм» — добавить еду\n• «всё» — закончить приём\n• «приём пищи вчера в 18 30» — за прошлое время\n• «не доел 50 грамм картошки» / «30 процентов каши»\n• «добавь в предыдущий приём» + еда — если сахар упал\n• «подколол 3 единицы» / «подколола 2 единицы в 12 30» / «подколол ещё 1,5 единицы»\n• «исправь время подколки на 12:35»\n• «запиши углеводы на 100 грамм»\n• «найди булочка» — история по продукту\n• «сахар», «сутки», «анализ», «экспорт»';
 const WHENRE = /(?:^| )в \d{1,2}(?: \d{2})?(?= |$)/;
 
 async function handle(raw) {
@@ -13,7 +13,8 @@ async function handle(raw) {
   if (/^(?:найди|найти|поиск|искать|покажи историю|история|покажи когда|когда)(?: |$)/.test(t)) return searchCmd(t);
   if (/приема? пищи/.test(t) && (/(?:вчера|позавчера)/.test(t) || WHENRE.test(t))) return newMealCmd(t);
   if (/сахар[а-я]*\s+(?:упал|падает|низк[а-я]*|снизил[а-я]*|резко)/.test(t) || (/(?:добавь|добавить|дополни[а-я]*|внеси|запиши)/.test(t) && /(?:предыдущ|прошл|последн)/.test(t))) return extraCmd(t);
-  if (/(?:подкол[а-я]*|укол[а-я]*|доколол[а-я]*|ввел[а-я]*|инсулин[а-я]*|единиц[а-я]*|(?:^| )ед(?: |$))/.test(t) && /\d/.test(t)) return insulinCmd(t);
+  if (/(?:время|времени)\s+(?:последн[а-я]*\s+)?(?:укол[а-я]*|подкол[а-я]*|инсулин[а-я]*)/.test(t)) return insTimeCmd(raw);
+  if (/(?:подкол[а-я]*|укол[а-я]*|доколол[а-я]*|ввел[а-я]*|инсулин[а-я]*|единиц[а-я]*|(?:^| )ед(?: |$))/.test(t) && /\d/.test(t)) return insulinCmd(raw);
   if (/(?:приема? пищи|дневник диабетик[а-я]*|новый прием|начина[а-я]+ (?:есть|кушать)|(?:^| )(?:завтрак|обед|ужин|перекус)(?: |$))/.test(t)) return newMealCmd(t);
   if (/^(?:все|готово|хватит|закончил[а-я]*|закончили|конец|заверш[а-я]*|поел|поели|покушал[а-я]*)$/.test(t)) return finishCmd();
   if (/^(?:какой )?сахар$|(?:покажи|измерь|узнай) сахар/.test(t)) return sugarCmd();
@@ -206,22 +207,62 @@ function extraCmd(t) {
   if (/\d/.test(rest)) return addFromText(rest, { mealId: m.id, kind: 'extra', evId });
   say('Добавляю в приём от ' + tstr(m.ts) + '. Что съел?', true);
 }
-function insulinCmd(t) {
-  const m = targetMeal();
-  if (!m) return say('Нет приёма пищи.');
-  const t2 = t.replace(/пол единиц[а-я]*/, '0.5');
-  const um = t2.match(/(\d+(?:\.\d+)?)\s*(?:ед|единиц[а-я]*|юнит[а-я]*)/);
-  const u = um ? parseFloat(um[1]) : firstNum(t2);
-  if (u == null) return say('Не понял, сколько единиц.');
-  const isExtra = /(?:доп[а-я]*|еще|добав[а-я]*|доколол[а-я]*|докол[а-я]*)/.test(t) || m.given != null;
-  if (isExtra) {
-    m.extras.push({ id: Date.now(), kind: 'insulin', ts: Date.now(), units: u }); save();
-    const T = totals(m);
-    return say('Доп. инсулин ' + fmt(u) + ' ед записан. Всего доп. ' + fmt(T.exI) + ' ед.');
+function clockNumber(words) {
+  const [a, b] = words;
+  if (words.length === 1) return /^\d{1,2}$/.test(a) ? Number(a) : ONES[a];
+  if (words.length === 2 && ONES[a] >= 20 && ONES[a] % 10 === 0 && ONES[b] >= 1 && ONES[b] <= 9) return ONES[a] + ONES[b];
+  if (words.length === 2 && a === 'ноль' && ONES[b] < 10) return ONES[b];
+}
+function injectionTime(raw, originalTs) {
+  const now = new Date();
+  const phrase = raw.toLowerCase().replace(/ё/g, 'е').trim().replace(/[.!?]+$/, '');
+  const day = phrase.match(/(?:^|\s)(позавчера|вчера|сегодня)(?=\s|$)/);
+  const parts = (day ? phrase.replace(day[0], ' ') : phrase).trim().split(/\s+(?:в|на)\s+/);
+  if (parts.length === 1 && originalTs == null && !day) return { ts: now.getTime(), dose: phrase };
+  if (parts.length !== 2) throw Error('Укажи время, например «в 12:35».');
+  const time = parts[1].trim().replace(/\s+час(?:а|ов)?(?=\s|$)/, ' ').replace(/\s+минут(?:а|ы|у)?$/, '').trim();
+  const words = time.replace(/\s*[:.]\s*/g, ' ').split(/\s+/);
+  const clocks = [];
+  for (let split = 1; split < words.length; split++) {
+    const h = clockNumber(words.slice(0, split)), mi = clockNumber(words.slice(split));
+    if (h >= 0 && h < 24 && mi >= 0 && mi < 60) clocks.push([h, mi]);
   }
-  m.given = u; m.givenTs = m.ts < Date.now() - 30 * 60000 ? m.ts : Date.now(); save();
-  const T = totals(m);
-  say('Введено ' + fmt(u) + ' ед. Расчёт был ' + fmt(T.doseEat) + ' ед.');
+  const whole = clockNumber(words);
+  const clock = whole >= 0 && whole < 24 ? [whole, 0] : clocks.length === 1 ? clocks[0] : null;
+  if (!clock) throw Error('Не удалось разобрать время. Повтори часы и минуты.');
+  const d = new Date(day || originalTs == null ? now.getTime() : originalTs);
+  if (day) d.setDate(d.getDate() - ({ сегодня: 0, вчера: 1, позавчера: 2 }[day[1]]));
+  d.setHours(clock[0], clock[1], 0, 0);
+  if (d.getTime() > now.getTime()) throw Error('Указанное время ещё не наступило. Уточни день и время.');
+  return { ts: d.getTime(), dose: parts[0] };
+}
+function insulinCmd(raw) {
+  let entry;
+  try { entry = injectionTime(raw); } catch (e) { return say(e.message); }
+  const t = norm(entry.dose).replace(/пол единиц[а-я]*/, '0.5').replace(/(\d+) с половиной/, '$1.5');
+  const amounts = t.match(/\d+(?:\.\d+)?/g) || [];
+  if (amounts.length !== 1 || /[-−]|минус/.test(entry.dose) || /\d\.\d{4,}/.test(t) || !(Number(amounts[0]) > 0)) return say('Уточни дозу в единицах. Запись не добавлена.');
+  const u = Number(amounts[0]), ts = entry.ts;
+  let m = targetMeal();
+  const extra = /подкол|докол|еще|доп|сверх/.test(t) || (m && m.given != null);
+  if (!m) { m = mkMeal(ts); m.injectionOnly = true; }
+  if (extra || m.injectionOnly) {
+    let id = Date.now();
+    while (m.extras.some(e => e.id === id)) id++;
+    m.extras.push({ id, kind: 'insulin', ts, units: u });
+  } else { m.given = u; m.givenTs = ts; }
+  save();
+  say('Записано: ' + unitsText(u) + ' ед., ' + dstr(ts) + ' в ' + tstr(ts) + '.');
+}
+function insTimeCmd(raw) {
+  const m = targetMeal(), extra = /подкол/.test(raw.toLowerCase());
+  const event = m && extra && m.extras.filter(e => e.kind === 'insulin').slice(-1)[0];
+  if (!m || (extra ? !event : m.given == null)) return say('Такой записи нет. Выбери нужную запись в истории.');
+  let entry;
+  try { entry = injectionTime(raw, extra ? event.ts : (m.givenTs || m.ts)); } catch (e) { return say(e.message); }
+  if (extra) event.ts = entry.ts; else m.givenTs = entry.ts;
+  save();
+  say('Время ' + (extra ? 'подколки' : 'укола') + ' исправлено: ' + dstr(entry.ts) + ' в ' + tstr(entry.ts) + '.');
 }
 function finishCmd() {
   const m = curMeal();

@@ -37,7 +37,14 @@ class MainActivity : Activity() {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var pendingListen = false
-    private var downloadId = -1L
+    private val downloads by lazy { getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager }
+    private val updatePrefs by lazy { getSharedPreferences("updates", MODE_PRIVATE) }
+    private var foreground = false
+    private val dlReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == DownloadManager.ACTION_DOWNLOAD_COMPLETE && foreground) finishDownload()
+        }
+    }
     private val repo = "agentxaixavtoscan-prog/diabet-diary"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,7 +53,9 @@ class MainActivity : Activity() {
         setContentView(web)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
-        web.webViewClient = WebViewClient()
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
+        }
         web.webChromeClient = WebChromeClient()
         web.addJavascriptInterface(Bridge(), "Android")
 
@@ -69,18 +78,6 @@ class MainActivity : Activity() {
         }
 
         val dlFilter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-        val dlReceiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val id = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
-                if (id != downloadId) return
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val uri = dm.getUriForDownloadedFile(id) ?: return
-                val inst = Intent(Intent.ACTION_VIEW)
-                inst.setDataAndType(uri, "application/vnd.android.package-archive")
-                inst.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                startActivity(inst)
-            }
-        }
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(dlReceiver, dlFilter, Context.RECEIVER_EXPORTED)
         } else {
@@ -90,7 +87,54 @@ class MainActivity : Activity() {
         web.loadUrl("file:///android_asset/index.html")
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        finishDownload()
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    private fun updateMessage(message: String) {
+        js("window.onUpdateMsg && window.onUpdateMsg(" + JSONObject.quote(message) + ")")
+    }
+
+    private fun finishDownload() {
+        val id = updatePrefs.getLong("id", -1)
+        if (id < 0) return
+        try {
+            val status = downloads.query(DownloadManager.Query().setFilterById(id)).use {
+                if (it.moveToFirst()) it.getInt(it.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) else -1
+            }
+            if (status == DownloadManager.STATUS_FAILED || status == -1) {
+                updatePrefs.edit().remove("id").apply()
+                updateMessage("Загрузка не завершилась. Нажми «Обновить», чтобы повторить.")
+                return
+            }
+            if (status != DownloadManager.STATUS_SUCCESSFUL) return
+            val uri = downloads.getUriForDownloadedFile(id) ?: throw IllegalStateException()
+            if (!packageManager.canRequestPackageInstalls()) {
+                updateMessage("APK скачан. Разреши установку для дневника и вернись в приложение.")
+                if (updatePrefs.getBoolean("asked", false)) return
+                updatePrefs.edit().putBoolean("asked", true).apply()
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
+                return
+            }
+            val install = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(install)
+            updatePrefs.edit().remove("id").apply()
+        } catch (e: Exception) {
+            updatePrefs.edit().remove("id").apply()
+            updateMessage("Не удалось открыть скачанный APK. Нажми «Обновить», чтобы повторить.")
+        }
+    }
+
     override fun onDestroy() {
+        unregisterReceiver(dlReceiver)
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
@@ -242,6 +286,7 @@ class MainActivity : Activity() {
                 var result: String
                 try {
                     val c = URL(url).openConnection() as HttpURLConnection
+                    c.instanceFollowRedirects = false
                     c.requestMethod = method
                     c.connectTimeout = 15000
                     c.readTimeout = 15000
@@ -268,13 +313,12 @@ class MainActivity : Activity() {
             }
         }
         @JavascriptInterface
-        @JavascriptInterface
         fun appVersion(): String {
             return packageManager.getPackageInfo(packageName, 0).longVersionCode.toString()
         }
 
         @JavascriptInterface
-        fun checkUpdate(manual: Boolean) {
+        fun checkUpdate(manual: Boolean, install: Boolean) {
             thread {
                 try {
                     val c = URL("https://api.github.com/repos/" + repo + "/releases/latest").openConnection() as HttpURLConnection
@@ -284,21 +328,32 @@ class MainActivity : Activity() {
                     c.readTimeout = 15000
                     val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
                     val tag = j.getString("tag_name")
-                    val code = tag.substringAfterLast('-').toLongOrNull() ?: 0L
+                    val code = Regex("build-([0-9]+)").matchEntire(tag)?.groupValues?.get(1)?.toLongOrNull()
+                        ?: throw IllegalStateException("Неизвестный номер сборки")
                     val assets = j.getJSONArray("assets")
                     var url = ""
                     for (i in 0 until assets.length()) {
                         val a = assets.getJSONObject(i)
-                        if (a.getString("name").endsWith(".apk")) {
+                        if (a.getString("name") == "app-debug.apk") {
                             url = a.getString("browser_download_url")
                             break
                         }
                     }
                     val current = packageManager.getPackageInfo(packageName, 0).longVersionCode
-                    if (code > current && url.isNotEmpty()) {
-                        js("window.onUpdate && window.onUpdate(" + code + "," + JSONObject.quote(url) + ")")
+                    if (code > current && !url.startsWith("https://github.com/$repo/releases/download/$tag/")) throw IllegalStateException("APK отсутствует в релизе")
+                    if (code > current) {
+                        if (install) {
+                            js("window.onUpdateMsg && window.onUpdateMsg('Скачиваю версию " + code + "…')")
+                            installUpdate(url)
+                        } else {
+                            js("window.onUpdate && window.onUpdate(" + code + "," + JSONObject.quote(url) + ")")
+                        }
                     } else if (manual) {
-                        js("window.onUpdateMsg && window.onUpdateMsg('Установлена последняя версия')")
+                        js("window.onUpdateMsg && window.onUpdateMsg('Установлена последняя версия (" + current + ")')")
+                    }
+                } catch (e: java.io.FileNotFoundException) {
+                    if (manual) {
+                        js("window.onUpdateMsg && window.onUpdateMsg('Релизов нет или репозиторий приватный')")
                     }
                 } catch (e: Exception) {
                     if (manual) {
@@ -308,26 +363,30 @@ class MainActivity : Activity() {
             }
         }
 
-        @JavascriptInterface
-        fun installUpdate(url: String) {
+        private fun installUpdate(url: String) {
             runOnUiThread {
-                if (!packageManager.canRequestPackageInstalls()) {
-                    toast("Разреши установку из этого приложения, вернись и нажми «Обновить» ещё раз")
-                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + packageName)))
-                    return@runOnUiThread
+                try {
+                    if (updatePrefs.getLong("id", -1) >= 0) {
+                        updatePrefs.edit().remove("asked").apply()
+                        updateMessage("Проверяю загруженное обновление…")
+                        finishDownload()
+                        return@runOnUiThread
+                    }
+                    val request = DownloadManager.Request(Uri.parse(url))
+                    request.setTitle("Дневник диабетика")
+                    request.setMimeType("application/vnd.android.package-archive")
+                    request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                    val name = "update-" + System.currentTimeMillis() + ".apk"
+                    request.setDestinationInExternalFilesDir(this@MainActivity, null, name)
+                    updatePrefs.edit().putLong("id", downloads.enqueue(request)).remove("asked").apply()
+                    updateMessage("Скачиваю APK с GitHub…")
+                } catch (e: Exception) {
+                    updateMessage("Не удалось начать загрузку APK.")
                 }
-                java.io.File(getExternalFilesDir(null), "update.apk").delete()
-                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val r = DownloadManager.Request(Uri.parse(url))
-                r.setTitle("Дневник диабетика")
-                r.setMimeType("application/vnd.android.package-archive")
-                r.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                r.setDestinationInExternalFilesDir(this@MainActivity, null, "update.apk")
-                downloadId = dm.enqueue(r)
-                toast("Скачиваю обновление…")
             }
         }
 
+        @JavascriptInterface
         fun saveFile(name: String, content: String) {
             try {
                 val values = ContentValues().apply {

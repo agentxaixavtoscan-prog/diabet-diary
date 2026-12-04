@@ -16,7 +16,7 @@ const DEF = () => ({
   settings: {
     url: '', token: '',
     ratio: { morning: null, day: null, evening: null, night: null },
-    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5
+    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5, secret: ''
   },
   cloud: { url: 'https://gaftrgqfiqnhjkvsevki.supabase.co', key: 'sb_publishable_R2C_qLHDGz2seGjDZdr1zg_qbv9DaUd', email: '', session: null, since: 0, lastUid: '' },
   foods: [], meals: [], cur: null, mode: null, extra: null, tab: 'meal', q: '', day: '',
@@ -36,7 +36,10 @@ function load() {
   try {
     const s = JSON.parse(localStorage.getItem(LS));
     if (s) {
-      d.settings = mergeDef(d.settings, s.settings); d.cloud = mergeDef(d.cloud, s.cloud);
+      d.settings = mergeDef(d.settings, s.settings);
+      const project = { url: d.cloud.url, key: d.cloud.key };
+      d.cloud = mergeDef(d.cloud, s.cloud);
+      if (!d.cloud.url || (d.cloud.url === project.url && !d.cloud.key)) Object.assign(d.cloud, project);
       ['foods', 'meals', 'cur', 'mode', 'extra', 'tab', 'q', 'day', 'dirty', 'tomb', 'seeded', 'su'].forEach(k => { if (s[k] !== undefined) d[k] = s[k]; });
     }
   } catch (e) {}
@@ -69,6 +72,7 @@ const $ = s => document.querySelector(s);
 const r1 = x => Math.round((x + 1e-9) * 10) / 10;
 const fmt = x => (x == null || isNaN(x)) ? '—' : r1(x).toFixed(1).replace('.', ',');
 const fmtg = x => (x == null || isNaN(x)) ? '—' : String(r1(x)).replace('.', ',');
+const unitsText = n => n == null ? '—' : String(Math.round(n * 1000) / 1000).replace('.', ',');
 const fmtc = x => (x == null || isNaN(x)) ? '' : r1(x).toFixed(1).replace('.', ',');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -181,7 +185,7 @@ function totals(m) {
   const plan = r1(m.items.reduce((a, i) => a + itemPlan(i), 0));
   const eat = r1(m.items.reduce((a, i) => a + itemEaten(i), 0));
   const exC = r1(m.extras.filter(e => e.kind === 'food').reduce((a, e) => a + evCarbs(e), 0));
-  const exI = r1(m.extras.filter(e => e.kind === 'insulin').reduce((a, e) => a + e.units, 0));
+  const exI = m.extras.filter(e => e.kind === 'insulin').reduce((a, e) => a + e.units, 0);
   return { plan, eat, dosePlan: ra ? r1(plan / ra) : null, doseEat: ra ? r1(eat / ra) : null, exC, exI, total: r1(eat + exC) };
 }
 const lastMeal = () => { const a = S.meals.slice().sort((x, y) => y.ts - x.ts); return a.find(m => m.items.length) || a[0] || null; };
@@ -208,7 +212,7 @@ function dayData(key) {
   const zones = {}; ZORDER.forEach(z => zones[z] = { carbs: 0, ins: 0 });
   for (const m of S.meals) {
     const T = totals(m);
-    if (dkey(m.ts) === key) {
+    if (!m.injectionOnly && dkey(m.ts) === key) {
       const ins = m.given != null ? m.given : null;
       rows.push({ ts: m.ts, type: 'meal', m, T, ins });
       carbs += T.eat; zones[m.zone].carbs += T.eat;
@@ -224,9 +228,9 @@ function dayData(key) {
   rows.sort((a, b) => a.ts - b.ts);
   const bgs = [];
   rows.filter(r => r.type === 'meal').forEach(r => { if (r.m.bg0 && r.m.bg0.v != null) bgs.push(r.m.bg0.v); if (r.m.bg2 && r.m.bg2.v != null) bgs.push(r.m.bg2.v); });
-  return { rows, carbs: r1(carbs), insRec: r1(insRec), insPlanOnly: r1(insPlanOnly), exIns: r1(exIns), zones, avgBg: avg(bgs), n: rows.filter(r => r.type === 'meal').length };
+  return { rows, carbs: r1(carbs), insRec, insPlanOnly: r1(insPlanOnly), exIns, zones, avgBg: avg(bgs), n: rows.filter(r => r.type === 'meal').length };
 }
-function allDays() { const s = new Set(); S.meals.forEach(m => { s.add(dkey(m.ts)); m.extras.forEach(e => s.add(dkey(e.ts))); }); return Array.from(s).sort().reverse(); }
+function allDays() { const s = new Set(); S.meals.forEach(m => { if (!m.injectionOnly) s.add(dkey(m.ts)); m.extras.forEach(e => s.add(dkey(e.ts))); }); return Array.from(s).sort().reverse(); }
 
 /* ===== анализ по частям суток ===== */
 function analyze(zone) {
@@ -254,6 +258,24 @@ function lastCompletedZone() {
 }
 
 /* ===== сеть ===== */
+const rol = (n, s) => (n << s) | (n >>> (32 - s));
+function sha1hex(str) {
+  const msg = unescape(encodeURIComponent(str)), words = [];
+  for (let i = 0; i < msg.length; i++) words[i >> 2] |= msg.charCodeAt(i) << (24 - (i % 4) * 8);
+  const l = msg.length * 8; words[l >> 5] |= 0x80 << (24 - l % 32); words[(((l + 64) >> 9) << 4) + 15] = l;
+  const w = new Array(80); let a = 1732584193, b = -271733879, c = -1732584194, d = 271733878, e = -1009589776;
+  for (let i = 0; i < words.length; i += 16) {
+    const oa = a, ob = b, oc = c, od = d, oe = e;
+    for (let j = 0; j < 80; j++) {
+      w[j] = j < 16 ? (words[i + j] | 0) : rol(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16], 1);
+      const f = j < 20 ? (b & c) | (~b & d) : j < 40 ? b ^ c ^ d : j < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+      const k = j < 20 ? 1518500249 : j < 40 ? 1859775393 : j < 60 ? -1894007588 : -899497514;
+      const t = (rol(a, 5) + f + e + k + w[j]) | 0; e = d; d = c; c = rol(b, 30); b = a; a = t;
+    }
+    a = (a + oa) | 0; b = (b + ob) | 0; c = (c + oc) | 0; d = (d + od) | 0; e = (e + oe) | 0;
+  }
+  return [a, b, c, d, e].map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+}
 const pend = {};
 window.onHttp = (id, ok, res) => { const p = pend[id]; delete pend[id]; if (p) ok ? p.res(res) : p.rej(new Error(res)); };
 function req(method, url, headers, body) {
@@ -270,7 +292,7 @@ function nsUrl(path) {
   const s = S.settings;
   return s.url.replace(/\/+$/, '') + path + (path.includes('?') ? '&' : '?') + (s.token ? 'token=' + encodeURIComponent(s.token) : '');
 }
-async function nsGet(path) { if (!S.settings.url) throw new Error('не задан адрес Nightscout'); const r = await req('GET', nsUrl(path), {}); if (r.status >= 300) throw new Error('NS ' + r.status); return JSON.parse(r.body); }
+async function nsGet(path) { if (!S.settings.url) throw new Error('не задан адрес Nightscout'); const r = await req('GET', nsUrl(path), S.settings.secret ? { 'api-secret': sha1hex(S.settings.secret) } : {}); if (r.status >= 300) throw new Error('NS ' + r.status); return JSON.parse(r.body); }
 const conv = e => ({ v: r1(e.sgv / 18.018), ts: e.date, dir: e.direction || '' });
 async function nsLatest() { const r = await nsGet('/api/v1/entries/sgv.json?count=1'); return r && r[0] ? conv(r[0]) : null; }
 async function nsAt(ts) {
@@ -295,7 +317,7 @@ async function check2h() {
   const now = Date.now(), delay = S.settings.delay * 60000;
   for (const m of S.meals) {
     const due = m.ts + delay;
-    if (m.bg2 || now < due || now > m.ts + 72 * 3600000) continue;
+    if (m.injectionOnly || m.bg2 || now < due || now > m.ts + 72 * 3600000) continue;
     if (TRY[m.id] && now - TRY[m.id] < 5 * 60000) continue;
     TRY[m.id] = now;
     try {
@@ -338,17 +360,33 @@ async function cloudReq(method, path, body, extra) {
   if (r.status >= 300) throw new Error('HTTP ' + r.status + ' ' + String(r.body).slice(0, 150));
   return r.body ? JSON.parse(r.body) : null;
 }
-async function cloudLogin(email, pass, signup) {
+async function afterLogin(email) {
   const c = S.cloud;
-  if (!c.url || !c.key) throw new Error('укажи адрес и ключ Supabase');
-  const j = signup ? await authCall('/auth/v1/signup', { email, password: pass }) : await authCall('/auth/v1/token?grant_type=password', { email, password: pass });
-  if (!setSession(j)) throw new Error('Аккаунт создан. Подтверди почту и войди.');
   c.email = email;
-  if (c.lastUid && c.lastUid !== c.session.uid) { S.meals = []; S.foods = []; S.dirty = {}; S.tomb = []; S.cur = null; S.mode = null; S.seeded = true; c.since = 0; initSig(); }
+  if (c.lastUid && c.lastUid !== c.session.uid) { S.settings = DEF().settings; S.su = 0; S.extra = null; S.meals = []; S.foods = []; S.dirty = {}; S.tomb = []; S.cur = null; S.mode = null; S.seeded = true; c.since = 0; initSig(); }
   else { c.since = 0; Object.keys(SIG).forEach(k => { S.dirty[k] = (S.dirty[k] || 0) + 1; }); }
   c.lastUid = c.session.uid;
   save();
   await syncNow();
+}
+async function otpSend(email) {
+  if (!S.cloud.url || !S.cloud.key) throw new Error('не задан адрес Supabase');
+  await authCall('/auth/v1/otp', { email, create_user: true });
+}
+async function otpVerify(email, code) {
+  let payload;
+  if (/^\d{4,10}$/.test(code)) payload = { type: 'email', email, token: code };
+  else {
+    let url;
+    try { url = new URL(code); } catch (e) { throw Error('Введи код или вставь ссылку из письма Supabase.'); }
+    const token = url.searchParams.get('token'), type = url.searchParams.get('type');
+    if (url.origin !== new URL(cbase()).origin || url.pathname !== '/auth/v1/verify' || !token || !['email', 'magiclink', 'signup'].includes(type)) throw Error('Нужна исходная ссылка из письма для этого дневника.');
+    payload = { type, token_hash: token };
+  }
+  const j = await authCall('/auth/v1/verify', payload);
+  if (!j.user || String(j.user.email).toLowerCase() !== email.toLowerCase()) throw Error('Письмо относится к другому адресу.');
+  if (!setSession(j)) throw new Error('Не удалось войти по коду');
+  await afterLogin(email);
 }
 function cloudLogout() { S.cloud.session = null; save(); CLOUDMSG = 'Вышел. Данные на телефоне остались.'; }
 function applyRemote(x) {
@@ -476,7 +514,7 @@ window.onSpeech = (t, fin) => {
   DICT.part = ''; DICT.fails = 0;
   const n = norm(t), stopRe = /(?:^|\s)(?:все|готово|хватит|конец)$/;
   if (stopRe.test(n)) {
-    const rest = n.replace(stopRe, '').trim();
+    const rest = t.replace(/(?:^|\s)(?:вс[её]|готово|хватит|конец)[.!?\s]*$/i, '').trim();
     if (rest || DICT.buf.length) { if (rest) DICT.buf.push(rest); showDict(); finishDict(); return; }
   }
   DICT.buf.push(t); showDict();

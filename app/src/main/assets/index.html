@@ -10,6 +10,8 @@ html,body{margin:0;height:100%;font-family:system-ui,-apple-system,Roboto,sans-s
 body{display:flex;flex-direction:column;overflow:hidden}
 header{flex:0 0 auto;background:#1e88e5;color:#fff;padding-top:env(safe-area-inset-top,0)}
 header h1{margin:0;font-size:16px;padding:8px 12px 2px;white-space:nowrap}
+.top{display:flex;justify-content:space-between;align-items:center;padding-right:8px}
+.upb{background:#fff;color:#1e88e5;border:0;border-radius:14px;padding:5px 10px;font-size:13px;font-weight:600;margin-top:6px}
 #tabs{display:flex;overflow-x:auto;scrollbar-width:none}
 #tabs::-webkit-scrollbar{display:none}
 #tabs button{flex:1 0 auto;white-space:nowrap;background:none;border:0;color:#cfe5fb;padding:8px 12px;font-size:14px;border-bottom:3px solid transparent}
@@ -47,7 +49,7 @@ label{font-size:13px;color:#5b6773;display:block;margin-top:6px}
 </head>
 <body>
 <header>
-  <h1>Дневник диабетика</h1>
+  <div class="top"><h1>Дневник диабетика</h1><button class="upb" data-act="updnow">⟳ Обновить</button></div>
   <div id="tabs">
     <button data-act="tab" data-id="meal">Приём</button>
     <button data-act="tab" data-id="day">Сутки</button>
@@ -72,3 +74,4 @@ label{font-size:13px;color:#5b6773;display:block;margin-top:6px}
 <script src="ui.js"></script>
 </body>
 </html>
+.row.injection{flex-wrap:wrap;align-items:center}.injection input[type=datetime-local]{min-width:170px;max-width:230px}
