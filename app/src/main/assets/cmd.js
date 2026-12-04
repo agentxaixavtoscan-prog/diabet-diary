@@ -94,7 +94,7 @@ function processSegs(segs, target, lines) {
   const m = S.meals.find(x => x.id === target.mealId), T = totals(m);
   if (target.kind === 'meal') lines.push('Итого ' + fmt(T.plan) + ' у. Доза ' + fmt(T.dosePlan) + ' ед.');
   else lines.push('Всего за приём ' + fmt(T.total) + ' у (доп. ' + fmt(T.exC) + ' у).');
-  say(lines.join('\n'));
+  say(lines.join('\n'), false, lines.length > 3 ? lines[lines.length - 1] : null);
 }
 function pending(t) {
   if (P.type === 'when') {

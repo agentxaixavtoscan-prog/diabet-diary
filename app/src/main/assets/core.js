@@ -16,7 +16,7 @@ const DEF = () => ({
   settings: {
     url: '', token: '',
     ratio: { morning: null, day: null, evening: null, night: null },
-    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5
+    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5
   },
   cloud: { url: 'https://gaftrgqfiqnhjkvsevki.supabase.co', key: 'sb_publishable_R2C_qLHDGz2seGjDZdr1zg_qbv9DaUd', email: '', session: null, since: 0, lastUid: '' },
   foods: [], meals: [], cur: null, mode: null, extra: null, tab: 'meal', q: '', day: '',
@@ -407,11 +407,11 @@ async function syncNow() {
 }
 
 /* ===== голос / вывод ===== */
-let LAST = '', listening = false, ttsAfter = false, P = null;
-function say(text, ask) {
+let LAST = '', listening = false, ttsAfter = false, P = null, QUIET = false, DICT = null, dictTimer = null;
+function say(text, ask, spoken) {
   LAST = text; $('#say').textContent = text; $('#say').scrollTop = 0;
   render();
-  speak(text.replace(/[—→↗↑⇈↘↓⇊]/g, ' ').replace(/\s+/g, ' '), !!ask);
+  if (!QUIET) speak((spoken || text).replace(/[—→↗↑⇈↘↓⇊]/g, ' ').replace(/\s+/g, ' '), !!ask);
 }
 function speak(t, after) {
   ttsAfter = !!after;
@@ -422,16 +422,79 @@ function speak(t, after) {
   } else window.onTtsDone();
 }
 window.onTtsDone = () => { if (ttsAfter) { ttsAfter = false; setTimeout(startMic, 300); } };
-function startMic() {
-  if (listening) return;
+const CMD_RE = /(?:не доел|недоел|не съел|несъел|оставил|подкол|укол|ввел|инсулин|единиц|(?:^| )ед(?: |$)|углевод[а-я]*\s+на\s+100|^(?:найди|найти|поиск|искать|покажи|история)|сахар|предыдущ|прошл|^(?:все|готово|хватит|конец|отмена))/;
+const micState = () => $('#mic').classList.toggle('on', !!DICT || listening);
+function nativeListen() {
+  if (!DICT) return;
   if (window.Android && Android.startListening) Android.startListening();
   else if (window.webkitSpeechRecognition) {
     const r = new webkitSpeechRecognition(); r.lang = 'ru-RU'; r.interimResults = true;
     r.onstart = () => window.onSpeechState('listening'); r.onend = () => window.onSpeechState('idle');
     r.onresult = e => { const x = e.results[e.results.length - 1]; window.onSpeech(x[0].transcript, x.isFinal); };
     r.start();
-  } else $('#say').textContent = 'Распознавание речи недоступно. Пиши команду текстом.';
+  } else { DICT = null; micState(); $('#say').textContent = 'Распознавание речи недоступно. Пиши команду текстом.'; }
 }
-window.onSpeechState = s => { listening = s === 'listening'; $('#mic').classList.toggle('on', listening); if (listening) $('#say').textContent = 'Слушаю…'; };
-window.onSpeech = (t, fin) => { $('#say').textContent = '🎤 ' + t; if (fin) handle(t); };
-window.onSpeechError = m => { listening = false; $('#mic').classList.remove('on'); $('#say').textContent = m; };
+function startMic() {
+  if (DICT) return;
+  DICT = { buf: [], part: '', fails: 0 }; micState();
+  $('#say').textContent = 'Слушаю… Диктуй весь список. Закончишь — скажи «всё» или нажми микрофон.';
+  nativeListen();
+}
+function micPress() { if (DICT) finishDict(); else startMic(); }
+function armTimer() { clearTimeout(dictTimer); dictTimer = setTimeout(finishDict, (S.settings.dictSilence || 5) * 1000); }
+function showDict() { if (DICT) $('#say').textContent = '🎤 ' + DICT.buf.concat(DICT.part ? [DICT.part] : []).join(', '); }
+function groupSegs(segs) {
+  const out = [];
+  for (const s of segs) {
+    const cmd = CMD_RE.test(norm(s));
+    if (!cmd && out.length && !out[out.length - 1].cmd) out[out.length - 1].t += ' и ' + s; else out.push({ t: s, cmd });
+  }
+  return out.map(o => o.t);
+}
+async function runGroups(groups) {
+  for (let i = 0; i < groups.length; i++) {
+    QUIET = i < groups.length - 1;
+    await handle(groups[i]);
+    if (P && i < groups.length - 1) { QUIET = false; say(LAST + '\nНе обработано: ' + groups.slice(i + 1).join(' | '), true); break; }
+  }
+  QUIET = false;
+}
+function finishDict() {
+  clearTimeout(dictTimer);
+  if (!DICT) return;
+  const segs = DICT.buf.slice();
+  if (DICT.part && segs[segs.length - 1] !== DICT.part) segs.push(DICT.part);
+  DICT = null; listening = false; micState();
+  if (window.Android && Android.cancelListening) Android.cancelListening();
+  if (!segs.length) { $('#say').textContent = 'Ничего не услышал.'; return; }
+  runGroups(groupSegs(segs));
+}
+window.onSpeechState = s => { listening = s === 'listening'; micState(); };
+window.onSpeech = (t, fin) => {
+  if (!DICT) return;
+  if (!fin) { clearTimeout(dictTimer); DICT.part = t; showDict(); return; }
+  DICT.part = ''; DICT.fails = 0;
+  const n = norm(t), stopRe = /(?:^|\s)(?:все|готово|хватит|конец)$/;
+  if (stopRe.test(n)) {
+    const rest = n.replace(stopRe, '').trim();
+    if (rest || DICT.buf.length) { if (rest) DICT.buf.push(rest); showDict(); finishDict(); return; }
+  }
+  DICT.buf.push(t); showDict();
+  const last = norm(DICT.buf[DICT.buf.length - 1]), all = norm(DICT.buf.join(' '));
+  const open = (S.mode === 'meal' && curMeal()) || (S.mode === 'extra' && S.extra);
+  const trig = /приема? пищи|дневник диабетик/.test(all);
+  const keep = !P && (trig || (open && !CMD_RE.test(last)));
+  if (!keep) { finishDict(); return; }
+  armTimer(); setTimeout(nativeListen, 150);
+};
+window.onSpeechError = m => {
+  listening = false;
+  const retry = /Не расслышал|\(8\)/.test(m);
+  if (!DICT) { micState(); if (!retry) $('#say').textContent = m; return; }
+  if (retry) {
+    if (!DICT.buf.length && ++DICT.fails >= 2) { DICT = null; clearTimeout(dictTimer); micState(); $('#say').textContent = m; return; }
+    setTimeout(nativeListen, 150); return;
+  }
+  $('#say').textContent = m;
+  if (DICT.buf.length) finishDict(); else { DICT = null; clearTimeout(dictTimer); micState(); }
+};

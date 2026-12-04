@@ -148,7 +148,7 @@ function viewSet() {
   let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес', s.url) + f('token', 'Токен', s.token) + '<button class="btn" data-act="nstest">Проверить</button></div>';
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
-  h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + '</div>';
+  h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
   h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
   h += '<div class="card"><h3>Облако (история по пользователю)</h3>' + f('cloud.url', 'Адрес проекта Supabase', c.url) + f('cloud.key', 'Ключ anon public', c.key) + f('cloud.email', 'Почта', c.email) +
     '<label>Пароль</label><input id="cpw" type="password" autocomplete="off">';
@@ -276,7 +276,7 @@ document.addEventListener('change', e => {
   }
   save();
 });
-$('#mic').addEventListener('click', () => { if (listening && window.Android && Android.stopListening) Android.stopListening(); else startMic(); });
+$('#mic').addEventListener('click', micPress);
 $('#send').addEventListener('click', () => handle($('#cmd').value));
 $('#cmd').addEventListener('keydown', e => { if (e.key === 'Enter') handle($('#cmd').value); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { check2h(); syncNow(); checkUpdate(false); } });

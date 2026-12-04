@@ -161,6 +161,8 @@ class MainActivity : Activity() {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
         r.startListening(intent)
     }
 
@@ -194,6 +196,11 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun stopListening() {
             runOnUiThread { recognizer?.stopListening() }
+        }
+
+        @JavascriptInterface
+        fun cancelListening() {
+            runOnUiThread { recognizer?.cancel() }
         }
 
         @JavascriptInterface
