@@ -47,6 +47,60 @@ class MainActivity : Activity() {
     }
     private val repo = "agentxaixavtoscan-prog/diabet-diary"
 
+    private var pageReady = false
+    private var pendingCopy: String? = null
+    private fun deliverCopy() {
+        val json = pendingCopy ?: return
+        if (!pageReady) return
+        pendingCopy = null
+        js("window.restoreDiary(" + JSONObject.quote(json) + ")")
+    }
+
+    private val diary by lazy { android.util.AtomicFile(java.io.File(filesDir, "diary.json")) }
+
+    @Synchronized
+    private fun readLocalDiary(): String =
+        try { diary.openRead().bufferedReader(Charsets.UTF_8).use { it.readText() } }
+        catch (e: java.io.FileNotFoundException) {
+            if (diary.baseFile.exists()) throw e
+            ""
+        }
+
+    @Synchronized
+    private fun storeLocalDiary(json: String) {
+        val out = diary.startWrite()
+        try {
+            out.write(json.toByteArray(Charsets.UTF_8))
+            diary.finishWrite(out)
+        } catch (e: Exception) {
+            diary.failWrite(out)
+            throw e
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK || requestCode !in 81..82) return
+        val uri = data?.data ?: return
+        thread {
+            try {
+                if (requestCode == 81) {
+                    val snapshot = readLocalDiary()
+                    require(snapshot.isNotBlank())
+                    val copy = JSONObject().put("format", "diabet-diary").put("version", 1)
+                        .put("data", JSONObject(snapshot))
+                    requireNotNull(contentResolver.openOutputStream(uri, "wt")).bufferedWriter(Charsets.UTF_8).use {
+                        it.write(copy.toString())
+                    }
+                    toast("Резервная копия сохранена")
+                } else {
+                    val json = requireNotNull(contentResolver.openInputStream(uri)).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    runOnUiThread { pendingCopy = json; deliverCopy() }
+                }
+            } catch (e: Exception) { toast("Не удалось прочитать или записать файл копии") }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         web = WebView(this)
@@ -54,6 +108,7 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) { pageReady = true; deliverCopy() }
             override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest) = true
         }
         web.webChromeClient = WebChromeClient()
@@ -229,6 +284,26 @@ class MainActivity : Activity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface
+        fun readDiary(): String? = try { readLocalDiary() }
+            catch (e: Exception) { toast("Не удалось прочитать дневник"); null }
+
+        @JavascriptInterface
+        fun writeDiary(json: String): Boolean = try { storeLocalDiary(json); true }
+            catch (e: Exception) { false }
+
+        @JavascriptInterface
+        fun chooseBackupFile(export: Boolean) {
+            runOnUiThread {
+                val intent = Intent(if (export) Intent.ACTION_CREATE_DOCUMENT else Intent.ACTION_OPEN_DOCUMENT)
+                intent.addCategory(Intent.CATEGORY_OPENABLE)
+                intent.type = if (export) "application/json" else "*/*"
+                if (export) intent.putExtra(Intent.EXTRA_TITLE, "diary-" + System.currentTimeMillis() + ".json")
+                try { startActivityForResult(intent, if (export) 81 else 82) }
+                catch (e: Exception) { toast("Не удалось открыть выбор файла") }
+            }
+        }
+
         @JavascriptInterface
         fun startListening() {
             runOnUiThread {

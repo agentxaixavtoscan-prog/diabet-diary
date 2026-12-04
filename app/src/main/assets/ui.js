@@ -1,5 +1,5 @@
 'use strict';
-let PAST = false, OTPSENT = false;
+let PAST = false;
 let UPD = null, UPDMSG = '';
 const appVer = () => (window.Android && Android.appVersion) ? Android.appVersion() : 'веб';
 window.onUpdate = (code, url) => { UPD = { code, url }; UPDMSG = 'Доступна версия ' + code; render(); };
@@ -151,21 +151,66 @@ function viewAn() {
 }
 
 /* ===== настройки ===== */
+function decodeBackup(text) {
+  const file = JSON.parse(text);
+  if (!file || file.format !== 'diabet-diary' || file.version !== 1) throw Error('Выбери JSON-копию, сохранённую в дневнике.');
+  const d = file.data;
+  const number = Number.isFinite, optional = n => n == null || number(n);
+  const items = a => Array.isArray(a) && a.every(i => i && typeof i.name === 'string' &&
+    number(i.grams) && number(i.c100) && optional(i.left));
+  const bg = b => b == null || (typeof b === 'object' && optional(b.v) && optional(b.ts) &&
+    (b.dir == null || typeof b.dir === 'string'));
+  const event = e => e && Number.isSafeInteger(e.id) && number(e.ts) &&
+    (e.kind === 'insulin' ? number(e.units) : e.kind === 'food' && items(e.items));
+  const meal = m => m && Number.isSafeInteger(m.id) && number(m.ts) && ZORDER.includes(m.zone) &&
+    optional(m.ratio) && optional(m.given) && optional(m.givenTs) && bg(m.bg0) && bg(m.bg2) &&
+    items(m.items) && Array.isArray(m.extras) && m.extras.every(event);
+  const food = f => f && typeof f.id === 'string' && typeof f.name === 'string' && number(f.c100) &&
+    (f.alias == null || (Array.isArray(f.alias) && f.alias.every(a => typeof a === 'string')));
+  const state = DEF();
+  if (!d || !Array.isArray(d.meals) || !d.meals.every(meal) ||
+      !Array.isArray(d.foods) || !d.foods.every(food) || !d.settings ||
+      !d.settings.ratio || !d.settings.zones) throw Error('Файл содержит повреждённые записи.');
+  const settings = mergeDef(state.settings, d.settings);
+  for (const [k,v] of Object.entries(DEF().settings)) {
+    if (typeof v === 'string' && typeof settings[k] !== 'string') throw Error('Повреждены настройки.');
+    if (typeof v === 'number' && !number(settings[k])) throw Error('Повреждены настройки.');
+  }
+  if (!ZORDER.every(z => optional(settings.ratio[z])) ||
+      !['m','d','e'].every(z => number(settings.zones[z]))) throw Error('Повреждены настройки времени или коэффициенты.');
+  state.meals = d.meals; state.foods = d.foods; state.seeded = true;
+  if (state.meals.some(m => m.id === d.cur)) {
+    state.cur = d.cur;
+    if (d.mode === 'meal') state.mode = 'meal';
+    if (d.mode === 'extra' && d.extra && d.extra.mealId === d.cur && Number.isSafeInteger(d.extra.evId)) {
+      state.mode = 'extra'; state.extra = {mealId:d.cur, evId:d.extra.evId};
+    }
+  }
+  state.tab = 'set';
+  return state;
+}
+window.restoreDiary = text => {
+  try {
+    const restored = decodeBackup(text);
+    const message = 'Заменить текущий дневник данными из файла? Записей в копии: ' +
+      restored.meals.length + ', продуктов: ' + restored.foods.length + '. Будут восстановлены также настройки Nightscout.';
+    if (!confirm(message)) return;
+    writeDiary(restored);
+    S = restored;
+    alert('Дневник восстановлен.');
+    location.reload();
+  } catch (e) { alert('Не удалось восстановить копию. ' + e.message); }
+};
+
 function viewSet() {
-  const s = S.settings, c = S.cloud;
+  const s = S.settings;
   const f = (k, l, v, t) => '<label>' + l + '</label><input data-set="' + k + '"' + (t ? ' type="' + t + '"' : '') + ' value="' + esc(v == null ? '' : v) + '">';
   let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес своего сервера (https://…)', s.url, 'url') + f('token', 'Токен доступа Nightscout', s.token, 'password') + f('secret', 'или API-ключ (API_SECRET)', s.secret, 'password') + '<button class="btn" data-act="nstest">Проверить</button></div>';
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
   h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
   h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
-  h += '<div class="card"><h3>Облако (история по пользователю)</h3>';
-  if (c.session) h += '<div class="ok" style="margin:6px 0">Вход выполнен: ' + esc(c.email) + '</div><button class="btn" data-act="cloudsync">Синхронизировать</button><button class="btn g" data-act="cloudout">Выйти</button>';
-  else {
-    h += f('cloud.email', 'Твоя электронная почта', c.email, 'email') + '<button class="btn" data-act="otpsend">Получить код на почту</button>';
-    if (OTPSENT) h += '<label>Код или ссылка из письма</label><input id="cotp" autocomplete="one-time-code"><button class="btn" data-act="otpverify">Войти</button>';
-  }
-  h += '<div class="muted" style="margin-top:6px">' + esc(CLOUDMSG || (c.session ? '' : 'Без входа данные хранятся только на телефоне.')) + '</div></div>';
+  h += '<div class="card"><h3>Резервная копия дневника</h3><p>История хранится на этом телефоне. Копия содержит записи, продукты, настройки и ключ Nightscout.</p><button class="btn" data-act="backup">Сохранить копию</button><button class="btn g" data-act="restore">Восстановить из файла</button></div>';
   h += '<div class="card"><h3>Версия</h3><div>Установлена: <b>' + esc(appVer()) + '</b></div><button class="btn" data-act="updnow">⟳ Обновить сейчас</button><div class="muted" style="margin-top:6px">' + esc(UPDMSG) + '</div></div>';
   return h;
 }
@@ -277,21 +322,9 @@ document.addEventListener('click', async e => {
     save(); render();
   }
   else if (a === 'delex') { const m = S.meals.find(x => String(x.id) === id); if (m) { m.extras = m.extras.filter(x => String(x.id) !== k); if (m.injectionOnly && !m.extras.length) S.meals = S.meals.filter(x => x !== m); } save(); render(); }
-  else if (a === 'otpsend') {
-    const em = $('[data-set="cloud.email"]').value.trim(); if (!em) return;
-    S.cloud.email = em; save(); CLOUDMSG = 'Отправляю код…'; render();
-    try { await otpSend(em); OTPSENT = true; CLOUDMSG = 'Проверь ' + em + '. Введи код или скопируй ссылку входа из письма и вставь ниже.'; } catch (err) { CLOUDMSG = String(err.message || err); }
-    render();
-  }
-  else if (a === 'otpverify') {
-    const em = S.cloud.email, code = $('#cotp').value.trim(); if (!em || !code) return;
-    CLOUDMSG = 'Проверяю код…'; render();
-    try { await otpVerify(em, code); OTPSENT = false; } catch (err) { CLOUDMSG = String(err.message || err); }
-    render();
-  }
+  else if (a === 'backup') { save(); Android.chooseBackupFile(true); }
+  else if (a === 'restore') Android.chooseBackupFile(false);
   else if (a === 'nstest') sugarCmd();
-  else if (a === 'cloudsync') { CLOUDMSG = 'Синхронизирую…'; render(); syncNow(); }
-  else if (a === 'cloudout') { cloudLogout(); render(); }
 });
 document.addEventListener('input', e => {
   if (e.target.id === 'hq') { S.q = e.target.value; save(); $('#hlist').innerHTML = histList(); }
@@ -302,7 +335,6 @@ document.addEventListener('change', e => {
   const k = e.target.dataset.set; if (!k) return;
   const v = e.target.value.trim();
   if (k === 'url' || k === 'token' || k === 'secret') S.settings[k] = v;
-  else if (k.startsWith('cloud.')) S.cloud[k.slice(6)] = v;
   else {
     const n = numv(v); if (n == null || n <= 0) { render(); return; }
     if (k.startsWith('ratio.')) S.settings.ratio[k.slice(6)] = n;
@@ -317,15 +349,14 @@ document.addEventListener('change', e => {
 $('#mic').addEventListener('click', micPress);
 $('#send').addEventListener('click', () => handle($('#cmd').value));
 $('#cmd').addEventListener('keydown', e => { if (e.key === 'Enter') handle($('#cmd').value); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { check2h(); syncNow(); checkUpdate(false); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { check2h(); checkUpdate(false); } });
 
 /* ===== запуск ===== */
 if (!S.seeded) {
   SEED.forEach(x => { if (!S.foods.some(f => f.id === slug(x[0]))) S.foods.push({ id: slug(x[0]), name: x[0], c100: x[1], alias: x[2] }); });
   S.seeded = true;
 }
-initSig(); save();
-render(); check2h(); syncNow(); checkUpdate(false);
+save();
+render(); check2h(); checkUpdate(false);
 setInterval(() => checkUpdate(false), 6 * 3600000);
 setInterval(check2h, 60000);
-setInterval(syncNow, 90000);

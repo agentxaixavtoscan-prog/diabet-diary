@@ -18,9 +18,8 @@ const DEF = () => ({
     ratio: { morning: null, day: null, evening: null, night: null },
     low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5, secret: ''
   },
-  cloud: { url: 'https://gaftrgqfiqnhjkvsevki.supabase.co', key: 'sb_publishable_R2C_qLHDGz2seGjDZdr1zg_qbv9DaUd', email: '', session: null, since: 0, lastUid: '' },
   foods: [], meals: [], cur: null, mode: null, extra: null, tab: 'meal', q: '', day: '',
-  dirty: {}, tomb: [], seeded: false, su: 0
+  seeded: false
 });
 function mergeDef(d, s) {
   if (!s || typeof s !== 'object') return d;
@@ -30,41 +29,31 @@ function mergeDef(d, s) {
   }
   return d;
 }
-let S = load();
+const nativeDiary = window.Android && Android.readDiary;
+function writeDiary(state) {
+  const json = JSON.stringify(state);
+  if (nativeDiary) {
+    if (!Android.writeDiary(json)) throw Error('Не удалось сохранить дневник. Проверь свободное место на телефоне.');
+  } else localStorage.setItem(LS, json);
+}
 function load() {
-  const d = DEF();
-  try {
-    const s = JSON.parse(localStorage.getItem(LS));
-    if (s) {
-      d.settings = mergeDef(d.settings, s.settings);
-      const project = { url: d.cloud.url, key: d.cloud.key };
-      d.cloud = mergeDef(d.cloud, s.cloud);
-      if (!d.cloud.url || (d.cloud.url === project.url && !d.cloud.key)) Object.assign(d.cloud, project);
-      ['foods', 'meals', 'cur', 'mode', 'extra', 'tab', 'q', 'day', 'dirty', 'tomb', 'seeded', 'su'].forEach(k => { if (s[k] !== undefined) d[k] = s[k]; });
-    }
-  } catch (e) {}
-  return d;
+  const local = nativeDiary ? Android.readDiary() : '';
+  if (local === null) throw Error('Не удалось прочитать файл дневника.');
+  const raw = local || localStorage.getItem(LS);
+  if (!raw) return DEF();
+  const old = JSON.parse(raw), state = DEF();
+  state.settings = mergeDef(state.settings, old.settings);
+  for (const k of Object.keys(state)) if (k !== 'settings' && Object.prototype.hasOwnProperty.call(old, k)) state[k] = old[k];
+  if (nativeDiary && !local) {
+    writeDiary(state);
+    localStorage.removeItem(LS);
+  }
+  return state;
 }
-const SIG = {};
-const sigOf = o => { const c = Object.assign({}, o); delete c.u; return JSON.stringify(c); };
-function initSig() {
-  Object.keys(SIG).forEach(k => delete SIG[k]);
-  S.meals.forEach(m => SIG['meal:' + m.id] = sigOf(m));
-  S.foods.forEach(f => SIG['food:' + f.id] = sigOf(f));
-  SIG['settings:main'] = JSON.stringify(S.settings);
-}
-let pushTimer = null;
+let S = load();
 function save() {
-  const now = Date.now(), seen = {};
-  const mark = k => { S.dirty[k] = (S.dirty[k] || 0) + 1; };
-  for (const m of S.meals) { const k = 'meal:' + m.id; seen[k] = 1; const s = sigOf(m); if (SIG[k] !== s) { SIG[k] = s; m.u = now; mark(k); } }
-  for (const f of S.foods) { const k = 'food:' + f.id; seen[k] = 1; const s = sigOf(f); if (SIG[k] !== s) { SIG[k] = s; f.u = now; mark(k); } }
-  const ss = JSON.stringify(S.settings);
-  if (SIG['settings:main'] !== ss) { SIG['settings:main'] = ss; S.su = now; mark('settings:main'); }
-  for (const k of Object.keys(SIG)) if (k !== 'settings:main' && !seen[k]) { delete SIG[k]; S.tomb.push({ k, u: now }); mark(k); }
-  if (S.tomb.length) S.tomb = S.tomb.filter(t => !seen[t.k]);
-  try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
-  if (cloudOn() && Object.keys(S.dirty).length) { clearTimeout(pushTimer); pushTimer = setTimeout(() => push().catch(() => {}), 2500); }
+  try { writeDiary(S); }
+  catch (err) { alert('Ошибка сохранения. ' + err.message); throw err; }
 }
 
 /* ===== утилиты ===== */
@@ -328,120 +317,6 @@ async function check2h() {
       } else if (now > due + 40 * 60000) { m.bg2 = { v: null, ts: null, dir: '' }; save(); render(); }
     } catch (e) {}
   }
-}
-
-/* ===== облако (Supabase) ===== */
-let CLOUDMSG = '', PUSHING = false;
-const cloudOn = () => !!(S.cloud.url && S.cloud.key && S.cloud.session);
-const cbase = () => S.cloud.url.replace(/\/+$/, '');
-async function authCall(path, body) {
-  const c = S.cloud;
-  const r = await req('POST', cbase() + path, { apikey: c.key, 'Content-Type': 'application/json' }, JSON.stringify(body));
-  let j = {}; try { j = r.body ? JSON.parse(r.body) : {}; } catch (e) {}
-  if (r.status >= 300) throw new Error(j.error_description || j.msg || j.message || ('HTTP ' + r.status));
-  return j;
-}
-function setSession(j) {
-  if (!j.access_token) return false;
-  S.cloud.session = { access: j.access_token, refresh: j.refresh_token, exp: Date.now() + (j.expires_in || 3600) * 1000, uid: j.user && j.user.id };
-  return true;
-}
-async function refreshSession() {
-  const j = await authCall('/auth/v1/token?grant_type=refresh_token', { refresh_token: S.cloud.session.refresh });
-  setSession(j); save();
-}
-async function cloudReq(method, path, body, extra) {
-  const c = S.cloud;
-  if (!c.session) throw new Error('не выполнен вход');
-  if (c.session.exp - Date.now() < 60000) await refreshSession();
-  const h = Object.assign({ apikey: c.key, Authorization: 'Bearer ' + c.session.access, 'Content-Type': 'application/json' }, extra || {});
-  let r = await req(method, cbase() + path, h, body ? JSON.stringify(body) : '');
-  if (r.status === 401) { await refreshSession(); h.Authorization = 'Bearer ' + c.session.access; r = await req(method, cbase() + path, h, body ? JSON.stringify(body) : ''); }
-  if (r.status >= 300) throw new Error('HTTP ' + r.status + ' ' + String(r.body).slice(0, 150));
-  return r.body ? JSON.parse(r.body) : null;
-}
-async function afterLogin(email) {
-  const c = S.cloud;
-  c.email = email;
-  if (c.lastUid && c.lastUid !== c.session.uid) { S.settings = DEF().settings; S.su = 0; S.extra = null; S.meals = []; S.foods = []; S.dirty = {}; S.tomb = []; S.cur = null; S.mode = null; S.seeded = true; c.since = 0; initSig(); }
-  else { c.since = 0; Object.keys(SIG).forEach(k => { S.dirty[k] = (S.dirty[k] || 0) + 1; }); }
-  c.lastUid = c.session.uid;
-  save();
-  await syncNow();
-}
-async function otpSend(email) {
-  if (!S.cloud.url || !S.cloud.key) throw new Error('не задан адрес Supabase');
-  await authCall('/auth/v1/otp', { email, create_user: true });
-}
-async function otpVerify(email, code) {
-  let payload;
-  if (/^\d{4,10}$/.test(code)) payload = { type: 'email', email, token: code };
-  else {
-    let url;
-    try { url = new URL(code); } catch (e) { throw Error('Введи код или вставь ссылку из письма Supabase.'); }
-    const token = url.searchParams.get('token'), type = url.searchParams.get('type');
-    if (url.origin !== new URL(cbase()).origin || url.pathname !== '/auth/v1/verify' || !token || !['email', 'magiclink', 'signup'].includes(type)) throw Error('Нужна исходная ссылка из письма для этого дневника.');
-    payload = { type, token_hash: token };
-  }
-  const j = await authCall('/auth/v1/verify', payload);
-  if (!j.user || String(j.user.email).toLowerCase() !== email.toLowerCase()) throw Error('Письмо относится к другому адресу.');
-  if (!setSession(j)) throw new Error('Не удалось войти по коду');
-  await afterLogin(email);
-}
-function cloudLogout() { S.cloud.session = null; save(); CLOUDMSG = 'Вышел. Данные на телефоне остались.'; }
-function applyRemote(x) {
-  const k = x.kind + ':' + x.id;
-  if (x.kind === 'settings') {
-    if (x.updated_at > (S.su || 0)) { S.settings = mergeDef(DEF().settings, x.data); S.su = x.updated_at; SIG['settings:main'] = JSON.stringify(S.settings); delete S.dirty[k]; }
-    return;
-  }
-  const arr = x.kind === 'meal' ? S.meals : x.kind === 'food' ? S.foods : null;
-  if (!arr) return;
-  const i = arr.findIndex(o => String(o.id) === String(x.id)), loc = i >= 0 ? arr[i] : null;
-  if (loc && (loc.u || 0) >= x.updated_at) return;
-  if (x.deleted) { if (i >= 0) arr.splice(i, 1); delete SIG[k]; delete S.dirty[k]; S.tomb = S.tomb.filter(t => t.k !== k); return; }
-  const o = Object.assign({}, x.data, { u: x.updated_at });
-  if (i >= 0) arr[i] = o; else arr.push(o);
-  SIG[k] = sigOf(o); delete S.dirty[k]; S.tomb = S.tomb.filter(t => t.k !== k);
-}
-async function pull() {
-  for (let guard = 0; guard < 20; guard++) {
-    const since = S.cloud.since;
-    const r = await cloudReq('GET', '/rest/v1/records?select=kind,id,data,updated_at,deleted&updated_at=gte.' + since + '&order=updated_at.asc&limit=1000');
-    let max = since;
-    for (const x of r || []) { max = Math.max(max, x.updated_at); applyRemote(x); }
-    S.cloud.since = max;
-    if (!r || r.length < 1000 || max === since) break;
-  }
-  save();
-}
-async function push() {
-  if (!cloudOn() || PUSHING) return;
-  const snap = Object.assign({}, S.dirty), keys = Object.keys(snap);
-  if (!keys.length) return;
-  PUSHING = true;
-  try {
-    const rows = keys.map(k => {
-      const kind = k.split(':')[0], id = k.slice(kind.length + 1);
-      const t = S.tomb.find(x => x.k === k);
-      if (t) return { kind, id, data: null, updated_at: t.u, deleted: true };
-      if (kind === 'settings') return { kind, id: 'main', data: S.settings, updated_at: S.su || Date.now(), deleted: false };
-      const o = (kind === 'meal' ? S.meals : S.foods).find(x => String(x.id) === id);
-      if (!o) return null;
-      const d = Object.assign({}, o); delete d.u;
-      return { kind, id, data: d, updated_at: o.u || Date.now(), deleted: false };
-    }).filter(Boolean);
-    for (let i = 0; i < rows.length; i += 200) await cloudReq('POST', '/rest/v1/records?on_conflict=user_id,kind,id', rows.slice(i, i + 200), { Prefer: 'resolution=merge-duplicates,return=minimal' });
-    keys.forEach(k => { if (S.dirty[k] === snap[k]) delete S.dirty[k]; });
-    S.tomb = S.tomb.filter(t => S.dirty[t.k]);
-    try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
-  } finally { PUSHING = false; }
-}
-async function syncNow() {
-  if (!cloudOn()) return;
-  try { await pull(); await push(); CLOUDMSG = 'Синхронизировано ' + tstr(Date.now()); }
-  catch (e) { CLOUDMSG = 'Ошибка синхронизации: ' + e.message; }
-  if (typeof render === 'function') render();
 }
 
 /* ===== голос / вывод ===== */
