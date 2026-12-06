@@ -39,7 +39,7 @@ class MainActivity : Activity() {
     private var pendingListen = false
     private val downloads by lazy { getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager }
     private val updatePrefs by lazy { getSharedPreferences("updates", MODE_PRIVATE) }
-    private var foreground = false
+    @Volatile private var foreground = false
     private val dlReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == DownloadManager.ACTION_DOWNLOAD_COMPLETE && foreground) finishDownload()
@@ -146,6 +146,7 @@ class MainActivity : Activity() {
         super.onResume()
         foreground = true
         finishDownload()
+        js("window.onAlertStatusChanged && window.onAlertStatusChanged()")
     }
 
     override fun onPause() {
@@ -271,6 +272,7 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 26) js("window.onAlertStatusChanged && window.onAlertStatusChanged()")
         if (requestCode == 1) {
             val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
             if (ok && pendingListen) {
@@ -289,8 +291,61 @@ class MainActivity : Activity() {
             catch (e: Exception) { toast("Не удалось прочитать дневник"); null }
 
         @JavascriptInterface
-        fun writeDiary(json: String): Boolean = try { storeLocalDiary(json); true }
-            catch (e: Exception) { false }
+        fun writeDiary(json: String): Boolean = try {
+            storeLocalDiary(json)
+            try { TailReminders.reconcile(this@MainActivity, json) }
+            catch (_: Exception) { toast("Дневник сохранён, но напоминания не обновились") }
+            true
+        } catch (_: Exception) { false }
+
+        @JavascriptInterface
+        fun tailReminderStatus(): String = TailReminders.status(this@MainActivity)
+
+        @JavascriptInterface
+        fun glucoseAlertsStatus(): String = GlucoseAlerts.status(this@MainActivity)
+
+        @JavascriptInterface
+        fun configureGlucoseAlerts(json: String): String {
+            val obj = if (json.length <= 12_000) runCatching { JSONObject(json) }.getOrNull() else null
+            if (obj == null || (!foreground && obj.optBoolean("enabled"))) {
+                return JSONObject().put("state", "invalid").toString()
+            }
+            return GlucoseAlerts.configure(this@MainActivity, json)
+        }
+
+        @JavascriptInterface
+        fun openAlertSetting(kind: String) {
+            runOnUiThread {
+                if (!foreground) return@runOnUiThread
+                TailReminders.channel(this@MainActivity)
+                val pkg = Uri.parse("package:" + packageName)
+                val intent = when (kind) {
+                    "notification" -> {
+                        if (Build.VERSION.SDK_INT >= 33 &&
+                            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                            !getPreferences(MODE_PRIVATE).getBoolean("asked_notifications", false)) {
+                            getPreferences(MODE_PRIVATE).edit().putBoolean("asked_notifications", true).apply()
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 26)
+                            return@runOnUiThread
+                        }
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    }
+                    "exact" -> {
+                        if (Build.VERSION.SDK_INT < 31) {
+                            toast("Точные напоминания доступны")
+                            return@runOnUiThread
+                        }
+                        Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
+                    }
+                    "channel", "tailChannel" -> Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, if (kind == "tailChannel") TailReminders.CHANNEL else "glucose_alerts")
+                    else -> return@runOnUiThread
+                }
+                try { startActivity(intent) }
+                catch (_: Exception) { toast("Эта настройка недоступна на телефоне") }
+            }
+        }
 
         @JavascriptInterface
         fun chooseBackupFile(export: Boolean) {

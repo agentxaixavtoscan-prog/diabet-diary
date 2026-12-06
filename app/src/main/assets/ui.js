@@ -50,7 +50,7 @@ function extraEditor(m, e) {
 function mealCard(m, edit, latest = false) {
   if (m.injectionOnly) return '<div class="card"><h3>Подколки</h3>' + m.extras.map(e => extraEditor(m, e)).join('') + '</div>';
   const T = totals(m);
-  const rows = m.items.map((i, k) => '<tr><td>' + esc(cap(i.name)) + '</td><td class="n">' + (i.left > 0 ? fmtg(i.grams) + '→' + fmtg(i.grams - i.left) : fmtg(i.grams)) + ' г</td><td class="n">' + fmt(itemEaten(i)) + (i.left > 0 ? ' <s class="muted">' + fmt(itemPlan(i)) + '</s>' : '') + '</td>' + (edit ? '<td class="n"><button class="x" data-act="delitem" data-id="' + m.id + '" data-k="' + k + '">✕</button></td>' : '') + '</tr>').join('');
+  const rows = m.items.map((i, k) => '<tr><td>' + esc(cap(i.name)) + tailPencil(m, i, k) + '</td><td class="n">' + (i.left > 0 ? fmtg(i.grams) + '→' + fmtg(i.grams - i.left) : fmtg(i.grams)) + ' г</td><td class="n">' + fmt(itemEaten(i)) + (i.left > 0 ? ' <s class="muted">' + fmt(itemPlan(i)) + '</s>' : '') + '</td>' + (edit ? '<td class="n"><button class="x" data-act="delitem" data-id="' + m.id + '" data-k="' + k + '">✕</button></td>' : '') + '</tr>').join('');
   let h = '<div class="card"><h3>' + dstr(m.ts) + ' ' + tstr(m.ts) + ' · ' + (m.injectionOnly ? 'Инсулин' : ZN[m.zone]) + '</h3>';
   h += '<div class="scroll"><table><tr><th>Продукт</th><th class="n">Вес</th><th class="n">Углев., г</th>' + (edit ? '<th></th>' : '') + '</tr>' + (rows || '<tr><td colspan="4" class="muted">пока пусто</td></tr>') + '</table></div>';
   h += '<div class="dose"><div>Углеводов в приёме: <span class="big">' + fmt(T.eat) + '</span> г' + (T.eat !== T.plan ? ' <span class="muted">(план ' + fmt(T.plan) + ')</span>' : '') + '</div>';
@@ -74,7 +74,7 @@ function mealCard(m, edit, latest = false) {
       const items = e.items.map((item, index) =>
         '<li><span>' + esc(cap(item.name)) + ' · ' + fmtg(item.grams) + ' г' +
         (item.left > 0 ? ' (съедено ' + fmtg(item.grams - item.left) + ' г)' : '') +
-        '</span><button class="remove-food" data-act="delexfood" data-id="' + m.id +
+        tailPencil(m, item, index, e.id) + '</span><button class="remove-food" data-act="delexfood" data-id="' + m.id +
         '" data-k="' + e.id + '" data-index="' + index + '">Удалить</button></li>');
       h += '<div class="ex"><b>Доп. еда · ' + tstr(e.ts) + '</b><ul class="extra-food">' +
         items.join('') + '</ul>Углеводы · ' + fmt(evCarbs(e)) + ' г</div>';
@@ -244,8 +244,15 @@ function decodeBackup(text) {
   if (!file || file.format !== 'diabet-diary' || file.version !== 1) throw Error('Выбери JSON-копию, сохранённую в дневнике.');
   const d = file.data;
   const number = Number.isFinite, optional = n => n == null || number(n);
-  const items = a => Array.isArray(a) && a.every(i => i && typeof i.name === 'string' &&
-    number(i.grams) && number(i.c100) && optional(i.left));
+  const tailIds = new Set();
+  const items = a => Array.isArray(a) && a.every(i => {
+    if (!i || typeof i.name !== 'string' || !number(i.grams) || !number(i.c100) || !optional(i.left)) return false;
+    if (i.tailReminder == null) return true;
+    if (!validTailReminder(i.tailReminder) || tailIds.has(i.tailReminder.id)) return false;
+    tailIds.add(i.tailReminder.id);
+    if (i.tailReminder.at <= Date.now()) delete i.tailReminder;
+    return true;
+  });
   const bg = b => b == null || (typeof b === 'object' && optional(b.v) && optional(b.ts) &&
     (b.dir == null || typeof b.dir === 'string'));
   const event = e => e && Number.isSafeInteger(e.id) && number(e.ts) &&
@@ -260,6 +267,8 @@ function decodeBackup(text) {
       !Array.isArray(d.foods) || !d.foods.every(food) || !d.settings ||
       !d.settings.ratio || !d.settings.zones) throw Error('Файл содержит повреждённые записи.');
   const settings = mergeDef(state.settings, d.settings);
+  if (typeof settings.alerts.low !== 'string' || typeof settings.alerts.high !== 'string' ||
+      typeof settings.alerts.rapid !== 'boolean') throw Error('Повреждены настройки уведомлений.');
   for (const [k,v] of Object.entries(DEF().settings)) {
     if (typeof v === 'string' && typeof settings[k] !== 'string') throw Error('Повреждены настройки.');
     if (typeof v === 'number' && !number(settings[k])) throw Error('Повреждены настройки.');
@@ -281,8 +290,9 @@ window.restoreDiary = text => {
   try {
     const restored = decodeBackup(text);
     const message = 'Заменить текущий дневник данными из файла? Записей в копии: ' +
-      restored.meals.length + ', продуктов: ' + restored.foods.length + '. Будут восстановлены также настройки Nightscout.';
+      restored.meals.length + ', продуктов: ' + restored.foods.length + '. Будут восстановлены настройки Nightscout и будущие напоминания. Мониторинг сахара будет остановлен.';
     if (!confirm(message)) return;
+    if (window.Android?.configureGlucoseAlerts) Android.configureGlucoseAlerts(JSON.stringify({enabled:false}));
     writeDiary(restored);
     S = restored;
     alert('Дневник восстановлен.');
@@ -294,6 +304,7 @@ function viewSet() {
   const s = S.settings;
   const f = (k, l, v, t) => '<label>' + l + '</label><input data-set="' + k + '"' + (t ? ' type="' + t + '"' : '') + ' value="' + esc(v == null ? '' : v) + '">';
   let h = '<div class="card"><h3>Nightscout</h3>' + f('url', 'Адрес своего сервера (https://…)', s.url, 'url') + f('token', 'Токен доступа Nightscout', s.token, 'password') + f('secret', 'или API-ключ (API_SECRET)', s.secret, 'password') + '<button class="btn" data-act="nstest">Проверить</button></div>';
+  h += '<div class="card"><button class="btn g" data-act="tab" data-id="alerts">Открыть уведомления</button></div>';
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
   h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
@@ -304,10 +315,11 @@ function viewSet() {
 }
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('a', b.dataset.id === S.tab));
-  const v = { meal: viewMeal, day: viewDay, hist: viewHist, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
+  const v = { meal: viewMeal, day: viewDay, hist: viewHist, alerts: alertPanel, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
   rememberPanels($('#view'));
   $('#view').innerHTML = v();
   renderUpd();
+  if (S.tab === 'alerts') refreshAlertPanel();
   if (S.tab === 'day' && dayGraph) mountDayGraph(S.day || dkey(Date.now()));
 }
 
@@ -447,7 +459,13 @@ document.addEventListener('change', e => {
   if (e.target.id === 'dayin') { if (e.target.value) { S.day = e.target.value; save(); render(); } return; }
   const k = e.target.dataset.set; if (!k) return;
   const v = e.target.value.trim();
-  if (k === 'url' || k === 'token' || k === 'secret') S.settings[k] = v;
+  if (k === 'url' || k === 'token' || k === 'secret') {
+    if (v !== S.settings[k] && nativeAlertStatus('glucose').enabled === true) {
+      setGlucoseMonitoring(false);
+      if ($('#alerts-error')) $('#alerts-error').textContent = 'Настройки Nightscout изменились. Включи мониторинг заново.';
+    }
+    S.settings[k] = v;
+  }
   else {
     const n = numv(v); if (n == null || n <= 0) { render(); return; }
     if (k.startsWith('ratio.')) S.settings.ratio[k.slice(6)] = n;

@@ -16,7 +16,7 @@ const DEF = () => ({
   settings: {
     url: '', token: '',
     ratio: { morning: null, day: null, evening: null, night: null },
-    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5, secret: ''
+    low: 4, high: 9, zones: { m: 6, d: 10, e: 18 }, delay: 120, anDays: 14, anMin: 5, dictSilence: 5, secret: '', alerts: { low: '', high: '', rapid: false }
   },
   foods: [], meals: [], cur: null, mode: null, extra: null, tab: 'meal', q: '', day: '',
   seeded: false
