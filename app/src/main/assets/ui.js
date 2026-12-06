@@ -39,7 +39,7 @@ function mealCard(m, edit) {
   if (T.eat !== T.plan) h += '<div>По съеденному: <b>' + fmt(T.doseEat) + '</b> ед</div>';
   if (m.given != null) h += '<div>Введено: <b>' + unitsText(m.given) + '</b> ед' + (m.givenTs ? ' <span class="muted">в ' + tstr(m.givenTs) + '</span>' : '') + '</div>';
   h += '</div>';
-  if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
+  if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row time-edit" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
   m.extras.forEach(e => {
     if (e.kind === 'food' && e.items.length) {
       const items = e.items.map((item, index) =>
@@ -57,7 +57,7 @@ function mealCard(m, edit) {
   h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
   h += '<div>Через ' + dl + ' ч: <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + (b2 ? bgTxt(b2) : 'ещё не наступило') + '</b>' + (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v - b0.v >= 0 ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
   if (edit && !m.injectionOnly) {
-    h += '<div class="row" style="margin-top:6px"><input type="datetime-local" id="tm-' + m.id + '" value="' + dtLocal(m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>';
+    h += '<div class="row time-edit" style="margin-top:6px"><input type="datetime-local" id="tm-' + m.id + '" value="' + dtLocal(m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>';
     h += '<div><button class="btn g" data-act="finish">Завершить приём</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить приём</button></div>';
   }
   return h + '</div>';
@@ -88,9 +88,12 @@ function viewMeal() {
 }
 
 /* ===== сутки ===== */
+let dayGraph = false;
 function viewDay() {
   const key = S.day || dkey(Date.now()), D = dayData(key);
   let h = '<div class="row" style="align-items:center"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="-1">‹</button><input type="date" id="dayin" value="' + key + '"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="1">›</button></div>';
+  h += '<div class="periods day-tabs"><button data-act="dayview" data-id="summary" aria-pressed="' + !dayGraph + '">Сводка</button><button data-act="dayview" data-id="graph" aria-pressed="' + dayGraph + '">График за сутки</button></div>';
+  if (dayGraph) return h + '<section class="card"><h3>Глюкоза · ммоль/л</h3><canvas id="glucose-chart" aria-label="График глюкозы за сутки"></canvas><div class="muted">◆ Еда · жёлтый выше 10 · красный ниже 3,9</div><p class="muted">Меняй масштаб двумя пальцами. Сдвигай график одним.</p><div id="graph-status" role="status"></div></section>';
   h += '<div class="card"><h3>Итого за сутки</h3><div class="dose"><div>Углеводов: <span class="big">' + fmt(D.carbs) + '</span> г (приёмов: ' + D.n + ')</div>' +
     '<div>Инсулин введено: <span class="big">' + unitsText(D.insRec + D.exIns) + '</span> ед' + (D.exIns ? ' <span class="muted">(в т.ч. доп. ' + unitsText(D.exIns) + ')</span>' : '') + '</div>' +
     (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
@@ -233,6 +236,7 @@ function render() {
   const v = { meal: viewMeal, day: viewDay, hist: viewHist, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
   $('#view').innerHTML = v();
   renderUpd();
+  if (S.tab === 'day' && dayGraph) mountDayGraph(S.day || dkey(Date.now()));
 }
 
 /* ===== экспорт ===== */
@@ -294,6 +298,7 @@ document.addEventListener('click', async e => {
     else { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; }
   }
   else if (a === 'goday') { S.day = id; S.tab = 'day'; save(); render(); }
+  else if (a === 'dayview') { dayGraph = id === 'graph'; render(); }
   else if (a === 'dayshift') { const d = new Date((S.day || dkey(Date.now())) + 'T12:00:00'); d.setDate(d.getDate() + (+id)); S.day = dkey(d.getTime()); save(); render(); }
   else if (a === 'foodsave') {
     const n = $('#fn').value.trim(), c = numv($('#fc').value);

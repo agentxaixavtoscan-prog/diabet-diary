@@ -77,6 +77,11 @@ main { width:100%; max-width:860px; margin:0 auto }
   .timeline td.n:nth-child(5)::before { content:"Сахар" }
 }
 @media (prefers-reduced-motion:reduce) { #mic.on { animation:none } }
+.day-tabs { grid-template-columns:1fr 1fr }
+#glucose-chart { width:100%; height:285px; display:block; touch-action:none }
+.row.time-edit { flex-wrap:wrap; align-items:center }
+.row.time-edit input[type=datetime-local] { flex:1 1 190px; min-width:min(185px,100%); max-width:100% }
+.row.time-edit .btn { max-width:100%; margin-left:auto }
 </style>
 </head>
 <body>
@@ -103,6 +108,7 @@ main { width:100%; max-width:860px; margin:0 auto }
 </footer>
 <script src="core.js"></script>
 <script src="cmd.js"></script>
+<script src="graph.js"></script>
 <script src="ui.js"></script>
 </body>
 </html>
