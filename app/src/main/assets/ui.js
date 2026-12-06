@@ -41,7 +41,15 @@ function mealCard(m, edit) {
   h += '</div>';
   if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
   m.extras.forEach(e => {
-    if (e.kind === 'food' && e.items.length) h += '<div class="ex">➕ ' + tstr(e.ts) + ' доп. еда: ' + e.items.map(i => esc(i.name) + ' ' + fmtg(i.grams) + ' г' + (i.left > 0 ? ' (съедено ' + fmtg(i.grams - i.left) + ')' : '')).join(', ') + ' — <b>' + fmt(evCarbs(e)) + ' у</b></div>';
+    if (e.kind === 'food' && e.items.length) {
+      const items = e.items.map((item, index) =>
+        '<li><span>' + esc(cap(item.name)) + ' · ' + fmtg(item.grams) + ' г' +
+        (item.left > 0 ? ' (съедено ' + fmtg(item.grams - item.left) + ' г)' : '') +
+        '</span><button class="remove-food" data-act="delexfood" data-id="' + m.id +
+        '" data-k="' + e.id + '" data-index="' + index + '">Удалить</button></li>');
+      h += '<div class="ex"><b>Доп. еда · ' + tstr(e.ts) + '</b><ul class="extra-food">' +
+        items.join('') + '</ul>Углеводы · ' + fmt(evCarbs(e)) + ' г</div>';
+    }
     if (e.kind === 'insulin') h += extraEditor(m, e);
   });
   if (m.extras.length) h += '<div>Всего углеводов с добавками: <b>' + fmt(T.total) + '</b> г</div>';
@@ -72,8 +80,11 @@ function viewMeal() {
   if (PAST) h += pastForm();
   h += setupHint();
   h += zoneBanner();
-  if (!m) return h + '<div class="card"><h3>Нажми 🎤 и скажи</h3><p>«Дневник диабетика, приём пищи»</p><p class="muted" style="white-space:pre-line">' + esc(HELP) + '</p></div>';
-  return h + (S.mode ? '<div class="muted" style="margin:6px 0">Режим: ' + (S.mode === 'extra' ? 'добавка к предыдущему приёму' : 'идёт приём пищи') + '</div>' : '') + mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>';
+  const commands = '<section class="card commands"><h3>Голосовые команды</h3><ul>' +
+    HELP.split('\n').slice(1).map(line => '<li>' + esc(line.replace(/^• /, '')) + '</li>').join('') +
+    '</ul></section>';
+  if (!m) return h + commands;
+  return h + (S.mode ? '<div class="muted" style="margin:6px 0">Режим: ' + (S.mode === 'extra' ? 'добавка к предыдущему приёму' : 'идёт приём пищи') + '</div>' : '') + mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>' + commands;
 }
 
 /* ===== сутки ===== */
@@ -85,7 +96,7 @@ function viewDay() {
     (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
     '<div>Средний сахар: <b>' + fmt(D.avgBg) + '</b></div></div>' +
     '<table><tr><th>Часть суток</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' + ZORDER.map(z => '<tr><td>' + ZN[z] + '</td><td class="n">' + fmt(D.zones[z].carbs) + '</td><td class="n">' + unitsText(D.zones[z].ins) + '</td></tr>').join('') + '</table></div>';
-  h += '<div class="card"><h3>По времени</h3><div class="scroll"><table><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
+  h += '<div class="card"><h3>По времени</h3><div><table class="timeline"><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
   if (!D.rows.length) h += '<tr><td colspan="5" class="muted">В этот день записей нет</td></tr>';
   D.rows.forEach(r => {
     if (r.type === 'meal') {
@@ -138,7 +149,10 @@ function viewFoods() {
 /* ===== анализ ===== */
 function viewAn() {
   const st = S.settings;
-  let h = '<div class="card"><div class="muted">Оценка по приёмам за последние ' + st.anDays + ' дн. Берутся приёмы с сахаром через ' + st.delay / 60 + ' ч, без доп. еды и доп. инсулина. Целевой сахар ' + st.low + '–' + st.high + '. Это статистическая подсказка, а не назначение: любые изменения коэффициентов согласуй с врачом и вноси вручную в настройках.</div></div>';
+  const periods = [[1, '1 день'], [3, '3 дня'], [7, 'Неделя'], [30, 'Месяц']];
+  const buttons = periods.map(([days, label]) => '<button data-act="period" data-id="' + days +
+    '" aria-pressed="' + (days === st.anDays) + '">' + label + '</button>').join('');
+  let h = '<div class="card"><h3>Период анализа</h3><div class="periods">' + buttons + '</div><div class="muted">Оценка по приёмам за последние ' + st.anDays + ' дн. Берутся приёмы с сахаром через ' + st.delay / 60 + ' ч, без доп. еды и доп. инсулина. Целевой сахар ' + st.low + '–' + st.high + '. Это статистическая подсказка, а не назначение: любые изменения коэффициентов согласуй с врачом и вноси вручную в настройках.</div></div>';
   ZORDER.forEach(z => {
     const A = analyze(z);
     h += '<div class="card"><h3>' + cap(ZN[z]) + ' · сейчас 1 ед на ' + fmtg(A.cur) + ' г</h3>';
@@ -321,6 +335,16 @@ document.addEventListener('click', async e => {
     ev.units = u; ev.ts = ts;
     save(); render();
   }
+  else if (a === 'delexfood') {
+    const meal = S.meals.find(x => String(x.id) === id);
+    const extra = meal && meal.extras.find(x => x.kind === 'food' && String(x.id) === k);
+    const index = Number(b.dataset.index);
+    if (!extra || !Number.isInteger(index) || !extra.items[index]) return;
+    extra.items.splice(index, 1);
+    if (!extra.items.length) meal.extras = meal.extras.filter(x => x !== extra);
+    save(); render();
+  }
+  else if (a === 'period') { S.settings.anDays = Number(id); save(); render(); }
   else if (a === 'delex') { const m = S.meals.find(x => String(x.id) === id); if (m) { m.extras = m.extras.filter(x => String(x.id) !== k); if (m.injectionOnly && !m.extras.length) S.meals = S.meals.filter(x => x !== m); } save(); render(); }
   else if (a === 'backup') { save(); Android.chooseBackupFile(true); }
   else if (a === 'restore') Android.chooseBackupFile(false);

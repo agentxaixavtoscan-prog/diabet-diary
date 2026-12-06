@@ -1,5 +1,6 @@
 'use strict';
-const HELP = 'Команды:\n• «Дневник диабетика, приём пищи» — начать\n• «картошка 100 грамм» — добавить еду\n• «всё» — закончить приём\n• «приём пищи вчера в 18 30» — за прошлое время\n• «не доел 50 грамм картошки» / «30 процентов каши»\n• «добавь в предыдущий приём» + еда — если сахар упал\n• «подколол 3 единицы» / «подколола 2 единицы в 12 30» / «подколол ещё 1,5 единицы»\n• «исправь время подколки на 12:35»\n• «запиши углеводы на 100 грамм»\n• «найди булочка» — история по продукту\n• «сахар», «сутки», «анализ», «экспорт»';
+const HELP = 'Команды:\n• «Дневник диабетика, приём пищи» — начать\n• «картошка 100 грамм» — добавить еду\n• «всё» — закончить приём\n• «приём пищи вчера в 18 30» — за прошлое время\n• «не доел 50 грамм картошки» / «30 процентов каши»\n• «добавь в предыдущий приём» + еда — если сахар упал\n• «подколол 3 единицы» / «подколола 2 единицы в 12 30» / «подколол ещё 1,5 единицы»\n• «исправь время подколки на 12:35»\n• «запиши углеводы на 100 грамм»\n• «найди булочка» — история по продукту\n• «сахар», «сутки», «история», «продукты», «анализ», «экспорт»\n• «отмена» — отменить уточнение\n• «помощь» — услышать команды';
+function acknowledge(text) { say(text, false, 'Хорошо.'); }
 const WHENRE = /(?:^| )в \d{1,2}(?: \d{2})?(?= |$)/;
 
 async function handle(raw) {
@@ -57,7 +58,7 @@ async function startMeal(t, w) {
   } else line += err ? ' Nightscout недоступен.' : ' Сахар не получен.';
   const rest = (w ? w.rest : t).replace(/.*?(?:приема? пищи|дневник диабетик[а-я]*|новый прием)\s*/, '');
   if (/\d/.test(rest)) return addFromText(rest, { mealId: m.id, kind: 'meal' }, line);
-  say(line + ' Что ел?', true);
+  say(line + ' Что ел?', true, 'Что ел?');
 }
 function addFromText(raw, target, prefix) {
   const segs = splitSegs(raw);
@@ -84,10 +85,12 @@ function processSegs(segs, target, lines) {
     else if (c.length === 1) item = { name: c[0].name, grams: s.grams, c100: c[0].c100 };
     else if (c.length > 1) {
       P = { type: 'choose', s, cands: c.slice(0, 5), rest: segs, target, lines };
-      return say(lines.concat(['Какой «' + s.name + '»? ' + P.cands.map((x, i) => (i + 1) + ' — ' + x.name).join(', ')]).join('\n'), true);
+      const question = 'Какой «' + s.name + '»? ' + P.cands.map((x, i) => (i + 1) + ' — ' + x.name).join(', ');
+      return say(lines.concat(question).join('\n'), true, question);
     } else {
       P = { type: 'carbs', cur: s, rest: segs, target, lines };
-      return say(lines.concat(['«' + cap(s.name) + '» нет в таблице. Сколько углеводов на 100 г?']).join('\n'), true);
+      const question = '«' + cap(s.name) + '» нет в таблице. Сколько углеводов на 100 г?';
+      return say(lines.concat(question).join('\n'), true, question);
     }
     pushItem(target, item);
     lines.push(cap(item.name) + ' ' + fmtg(item.grams) + ' г — ' + fmt(itemPlan(item)) + ' у');
@@ -95,7 +98,7 @@ function processSegs(segs, target, lines) {
   const m = S.meals.find(x => x.id === target.mealId), T = totals(m);
   if (target.kind === 'meal') lines.push('Итого ' + fmt(T.plan) + ' у. Доза ' + fmt(T.dosePlan) + ' ед.');
   else lines.push('Всего за приём ' + fmt(T.total) + ' у (доп. ' + fmt(T.exC) + ' у).');
-  say(lines.join('\n'), false, lines.length > 3 ? lines[lines.length - 1] : null);
+  say(lines.join('\n'), false, lines.filter(line => line.startsWith('Не понял «')).join(' ') || 'Хорошо.');
 }
 function pending(t) {
   if (P.type === 'when') {
@@ -155,7 +158,7 @@ function upsertFood(name, c) {
   const n = norm(name); const f = S.foods.find(x => foodNames(x).some(y => norm(y) === n));
   if (f) f.c100 = c; else S.foods.push({ id: slug(name), name: n, c100: c, alias: [] });
   S.foods.sort((a, b) => a.name.localeCompare(b.name, 'ru')); save();
-  say((f ? 'Обновлено: ' : 'Записано: ') + cap(f ? f.name : n) + ' — ' + fmt(c) + ' у на 100 г.');
+  acknowledge((f ? 'Обновлено: ' : 'Записано: ') + cap(f ? f.name : n) + ' — ' + fmt(c) + ' у на 100 г.');
 }
 function tableCmd(t) {
   const rest = t.replace(/.*?углевод[а-я]*\s+на\s+100\s*(?:грамм[а-я]*|гр|г)?\s*/, '');
@@ -195,7 +198,7 @@ function applyLeft(mealId, k, a) {
     const d = r1(m.given - T.doseEat);
     lines.push('Введено ' + fmt(m.given) + ' ед: ' + (d > 0 ? 'больше на ' + fmt(d) + ' ед' : d < 0 ? 'меньше на ' + fmt(-d) + ' ед' : 'совпадает') + '.');
   }
-  say(lines.join('\n'));
+  acknowledge(lines.join('\n'));
 }
 function extraCmd(t) {
   const m = lastMeal();
@@ -205,7 +208,7 @@ function extraCmd(t) {
   S.mode = 'extra'; S.extra = { mealId: m.id, evId }; S.tab = 'meal'; S.cur = m.id; save();
   const rest = t.replace(/.*?(?:предыдущ[а-я]*|прошл[а-я]*|последн[а-я]*)(?: прием[а-я]*| приема? пищи)?/, '').replace(/сахар[а-я]*\s+(?:упал|падает|низк[а-я]*|снизил[а-я]*|резко)/, '');
   if (/\d/.test(rest)) return addFromText(rest, { mealId: m.id, kind: 'extra', evId });
-  say('Добавляю в приём от ' + tstr(m.ts) + '. Что съел?', true);
+  say('Добавляю в приём от ' + tstr(m.ts) + '. Что съел?', true, 'Что съел?');
 }
 function clockNumber(words) {
   const [a, b] = words;
@@ -252,7 +255,7 @@ function insulinCmd(raw) {
     m.extras.push({ id, kind: 'insulin', ts, units: u });
   } else { m.given = u; m.givenTs = ts; }
   save();
-  say('Записано: ' + unitsText(u) + ' ед., ' + dstr(ts) + ' в ' + tstr(ts) + '.');
+  acknowledge('Записано: ' + unitsText(u) + ' ед., ' + dstr(ts) + ' в ' + tstr(ts) + '.');
 }
 function insTimeCmd(raw) {
   const m = targetMeal(), extra = /подкол/.test(raw.toLowerCase());
@@ -262,14 +265,14 @@ function insTimeCmd(raw) {
   try { entry = injectionTime(raw, extra ? event.ts : (m.givenTs || m.ts)); } catch (e) { return say(e.message); }
   if (extra) event.ts = entry.ts; else m.givenTs = entry.ts;
   save();
-  say('Время ' + (extra ? 'подколки' : 'укола') + ' исправлено: ' + dstr(entry.ts) + ' в ' + tstr(entry.ts) + '.');
+  acknowledge('Время ' + (extra ? 'подколки' : 'укола') + ' исправлено: ' + dstr(entry.ts) + ' в ' + tstr(entry.ts) + '.');
 }
 function finishCmd() {
   const m = curMeal();
   if (!m) return say('Нет открытого приёма.');
   S.mode = null; S.extra = null; save();
   const T = totals(m);
-  say('Приём завершён. Всего ' + fmt(T.total) + ' у. Доза ' + fmt(T.dosePlan) + ' ед. Сахар через ' + S.settings.delay / 60 + ' ч подтянется из Nightscout.');
+  acknowledge('Приём завершён. Всего ' + fmt(T.total) + ' у. Доза ' + fmt(T.dosePlan) + ' ед. Сахар через ' + S.settings.delay / 60 + ' ч подтянется из Nightscout.');
 }
 async function sugarCmd() {
   try { const e = await nsLatest(); if (!e) return say('Нет данных.'); say('Сахар ' + fmt(e.v) + ' ' + (ARR[e.dir] || '') + ', ' + bgState(e.v) + ' (' + tstr(e.ts) + ').'); }
