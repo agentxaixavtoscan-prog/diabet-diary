@@ -1,5 +1,24 @@
 'use strict';
 let PAST = false;
+const expandedPanels = new Map();
+function compactPanel(key, title, total, body, openByDefault = false) {
+  const open = expandedPanels.has(key) ? expandedPanels.get(key) : openByDefault;
+  return '<details class="card compact" data-panel="' + esc(key) + '"' + (open ? ' open' : '') +
+    '><summary><span>' + esc(title) + '</span>' +
+    (total ? '<span class="panel-total">' + esc(total) + '</span>' : '') +
+    '</summary><div class="panel-content">' + body + '</div></details>';
+}
+function rememberPanels(scope) {
+  scope.querySelectorAll('details[data-panel]').forEach(p => expandedPanels.set(p.dataset.panel, p.open));
+}
+document.addEventListener('toggle', e => {
+  if (e.target.isConnected && e.target.matches('details[data-panel]')) {
+    expandedPanels.set(e.target.dataset.panel, e.target.open);
+  }
+}, true);
+function compactTotal(carbs, insulin) {
+  return fmtg(carbs) + ' г угл.' + (insulin ? ' · ' + unitsText(insulin) + ' ед введено' : '');
+}
 let UPD = null, UPDMSG = '';
 const appVer = () => (window.Android && Android.appVersion) ? Android.appVersion() : 'веб';
 window.onUpdate = (code, url) => { UPD = { code, url }; UPDMSG = 'Доступна версия ' + code; render(); };
@@ -72,7 +91,8 @@ function pastForm() {
 function zoneBanner() {
   const z = lastCompletedZone(), A = analyze(z);
   if (!A.total) return '';
-  return '<div class="card"><h3>Итог части суток: ' + ZN[z] + '</h3><div class="muted">' + esc(A.text) + '</div><div style="margin-top:4px"><button class="btn g" data-act="tab" data-id="an">Анализ</button></div></div>';
+  return compactPanel('zone-summary', 'Итог части суток: ' + ZN[z], 'Приёмов: ' + A.total,
+    '<div class="muted">' + esc(A.text) + '</div><button class="btn g" data-act="tab" data-id="an">Анализ</button>');
 }
 function viewMeal() {
   const m = curMeal() || lastMeal();
@@ -80,11 +100,12 @@ function viewMeal() {
   if (PAST) h += pastForm();
   h += setupHint();
   h += zoneBanner();
-  const commands = '<section class="card commands"><h3>Голосовые команды</h3><ul>' +
-    HELP.split('\n').slice(1).map(line => '<li>' + esc(line.replace(/^• /, '')) + '</li>').join('') +
-    '</ul></section>';
-  if (!m) return h + commands;
-  return h + (S.mode ? '<div class="muted" style="margin:6px 0">Режим: ' + (S.mode === 'extra' ? 'добавка к предыдущему приёму' : 'идёт приём пищи') + '</div>' : '') + mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>' + commands;
+  if (!m) return h;
+  const T = totals(m);
+  const title = S.mode === 'extra' ? 'Добавка к предыдущему приёму' : S.mode === 'meal' ? 'Текущий приём' : 'Последний приём';
+  return h + compactPanel('meal-' + m.id, title, compactTotal(T.total, (m.given || 0) + T.exI),
+    mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>',
+    !!S.mode);
 }
 
 /* ===== сутки ===== */
@@ -106,21 +127,23 @@ function viewDay() {
     (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
     '<div>Средний сахар: <b>' + fmt(D.avgBg) + '</b></div></div>' +
     '<table><tr><th>Часть суток</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' + ZORDER.map(z => '<tr><td>' + ZN[z] + '</td><td class="n">' + fmt(D.zones[z].carbs) + '</td><td class="n">' + unitsText(D.zones[z].ins) + '</td></tr>').join('') + '</table></div>';
-  h += '<div class="card"><h3>По времени</h3><div><table class="timeline"><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
+  h += '<div class="card"><h3>Хронология</h3><div><table class="timeline"><tr><th>Время</th><th>Что</th><th class="n">Углев.</th><th class="n">Инсулин, ед</th><th class="n">Сахар</th></tr>';
   if (!D.rows.length) h += '<tr><td colspan="5" class="muted">В этот день записей нет</td></tr>';
   D.rows.forEach(r => {
     if (r.type === 'meal') {
       const m = r.m;
-      h += '<tr><td>' + graphTimeLink(r) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
+      h += '<tr><td>' + graphTimeLink(r) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '<br><button class="remove-meal" data-act="delmeal" data-id="' + esc(m.id) + '" aria-label="Удалить приём пищи в ' + tstr(m.ts) + '">Удалить</button></td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
     } else if (r.type === 'xfood') h += '<tr><td>' + graphTimeLink(r) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
     else h += '<tr><td>' + graphTimeLink(r) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td></td></tr>';
   });
   h += '</table></div></div>';
-  const days = allDays();
-  h += '<div class="card"><h3>Все дни</h3><div class="scroll"><table><tr><th>День</th><th class="n">Приёмов</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' +
-    days.map(k => { const d = dayData(k); return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + unitsText(d.insRec + d.exIns) + '</td></tr>'; }).join('') +
-    '</table></div><button class="btn" data-act="exp" data-id="meals">Экспорт приёмов CSV</button><button class="btn g" data-act="exp" data-id="days">Экспорт по дням CSV</button></div>';
-  return h;
+  const days = allDays().map(key => ({ key, data: dayData(key) }));
+  const allCarbs = days.reduce((sum, d) => sum + d.data.carbs, 0);
+  const allIns = days.reduce((sum, d) => sum + d.data.insRec + d.data.exIns, 0);
+  const allBody = '<div class="scroll"><table><tr><th>День</th><th class="n">Приёмов</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' +
+    days.map(({ key: k, data: d }) => { return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + unitsText(d.insRec + d.exIns) + '</td></tr>'; }).join('') +
+    '</table></div><button class="btn" data-act="exp" data-id="meals">Экспорт приёмов CSV</button><button class="btn g" data-act="exp" data-id="days">Экспорт по дням CSV</button>';
+  return h + compactPanel('all-days', 'Все дни', 'Дней: ' + days.length + ' · ' + compactTotal(allCarbs, allIns), allBody);
 }
 
 /* ===== история и поиск ===== */
@@ -140,7 +163,25 @@ function prodStats(words) {
 function histList() {
   const w = norm(S.q || '').split(' ').filter(Boolean);
   const a = S.meals.slice().sort((x, y) => y.ts - x.ts).filter(m => !w.length || mealHas(m, w));
-  return (w.length ? prodStats(w) : '') + (a.length ? a.map(m => mealCard(m, false) + '<div style="margin:-6px 0 10px"><button class="btn g" data-act="goday" data-id="' + dkey(m.ts) + '">День</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить</button></div>').join('') : '<p class="muted">Ничего нет.</p>');
+  const groups = new Map();
+  a.forEach(m => {
+    const key = dkey(m.ts);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(m);
+  });
+  const panels = Array.from(groups, ([key, meals]) => {
+    let carbs = 0, insulin = 0;
+    const body = meals.map(m => {
+      const T = totals(m);
+      carbs += T.total;
+      insulin += (m.given || 0) + T.exI;
+      return mealCard(m, false) + '<div class="history-actions"><button class="btn g" data-act="goday" data-id="' + key +
+        '">День</button><button class="btn g" data-act="delmeal" data-id="' + esc(m.id) + '">Удалить</button></div>';
+    }).join('');
+    return compactPanel((w.length ? 'search-day-' : 'history-day-') + key, key.split('-').reverse().join('.'),
+      'Приёмов: ' + meals.filter(m => !m.injectionOnly).length + ' · ' + compactTotal(carbs, insulin), body, !!w.length);
+  });
+  return (w.length ? prodStats(w) : '') + (panels.length ? panels.join('') : '<p class="muted">Ничего нет.</p>');
 }
 function viewHist() { return '<input id="hq" placeholder="Поиск по продукту, например: булочка" value="' + esc(S.q || '') + '"><div id="hlist">' + histList() + '</div>'; }
 
@@ -152,8 +193,10 @@ function foodsList() {
 }
 function viewFoods() {
   return '<div class="card"><h3>Добавить / изменить</h3><input id="fn" placeholder="Название"><input id="fc" inputmode="decimal" placeholder="Углеводов на 100 г"><input id="fa" placeholder="Другие названия через запятую (гречка, пюре)"><button class="btn" data-act="foodsave">Сохранить</button></div>' +
-    '<div class="card"><h3>Вставить список</h3><textarea id="fbulk" rows="4" placeholder="по строке: картошка;18 или картошка 18"></textarea><button class="btn g" data-act="foodbulk">Загрузить список</button></div>' +
-    '<input id="ff" placeholder="Фильтр"><div class="card" id="flist">' + foodsList() + '</div>';
+    compactPanel('foods-list', 'Список продуктов', 'Продуктов: ' + S.foods.length,
+      '<input id="ff" placeholder="Фильтр"><div class="scroll" id="flist">' + foodsList() + '</div>') +
+    compactPanel('foods-bulk', 'Вставить список', '',
+      '<textarea id="fbulk" rows="4" placeholder="по строке: картошка;18 или картошка 18"></textarea><button class="btn g" data-act="foodbulk">Загрузить список</button>');
 }
 
 /* ===== анализ ===== */
@@ -241,6 +284,7 @@ function viewSet() {
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('a', b.dataset.id === S.tab));
   const v = { meal: viewMeal, day: viewDay, hist: viewHist, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
+  rememberPanels($('#view'));
   $('#view').innerHTML = v();
   renderUpd();
   if (S.tab === 'day' && dayGraph) mountDayGraph(S.day || dkey(Date.now()));
@@ -301,8 +345,19 @@ document.addEventListener('click', async e => {
   }
   else if (a === 'delitem') { const m = S.meals.find(x => String(x.id) === id); m.items.splice(+k, 1); save(); render(); }
   else if (a === 'delmeal') {
-    if (b.dataset.sure) { S.meals = S.meals.filter(x => String(x.id) !== id); if (String(S.cur) === id) { S.cur = null; S.mode = null; } save(); render(); }
-    else { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; }
+    const meal = S.meals.find(x => String(x.id) === id);
+    if (!meal) return;
+    const label = meal.injectionOnly ? 'запись об инсулине' : 'приём пищи';
+    const linked = [];
+    if (!meal.injectionOnly && meal.given != null) linked.push('основной укол');
+    if (!meal.injectionOnly && meal.extras.some(x => x.kind === 'insulin')) linked.push('подколки');
+    if (!meal.injectionOnly && meal.extras.some(x => x.kind === 'food')) linked.push('доп. еда');
+    if (!confirm('Удалить ' + label + ' за ' + dstr(meal.ts) + ' в ' + tstr(meal.ts) + '?' +
+      (linked.length ? '\nВместе с записью удалятся: ' + linked.join(', ') + '.' : ''))) return;
+    S.meals = S.meals.filter(x => x !== meal);
+    if (String(S.extra?.mealId) === id) { S.extra = null; S.mode = null; }
+    if (String(S.cur) === id) { S.cur = null; S.mode = null; }
+    save(); render();
   }
   else if (a === 'goday') { S.day = id; S.tab = 'day'; save(); render(); }
   else if (a === 'graphevent') { graphFocus = id; dayGraph = true; render(); $('#view').scrollTop = 0; }
@@ -325,7 +380,7 @@ document.addEventListener('click', async e => {
     S.foods.sort((x, y) => x.name.localeCompare(y.name, 'ru')); save(); render();
   }
   else if (a === 'foodpick') { const f = S.foods[+k]; $('#fn').value = f.name; $('#fc').value = String(f.c100).replace('.', ','); $('#fa').value = (f.alias || []).join(', '); }
-  else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); }
+  else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); $('[data-panel=foods-list] .panel-total').textContent = 'Продуктов: ' + S.foods.length; }
   else if (a === 'exp') exportCsv(id);
   else if (a === 'chkupd') checkUpdate(true);
   else if (a === 'doupd') { updateNow(); }
@@ -364,7 +419,7 @@ document.addEventListener('click', async e => {
   else if (a === 'nstest') sugarCmd();
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'hq') { S.q = e.target.value; save(); $('#hlist').innerHTML = histList(); }
+  if (e.target.id === 'hq') { rememberPanels($('#hlist')); S.q = e.target.value; save(); $('#hlist').innerHTML = histList(); }
   if (e.target.id === 'ff') $('#flist').innerHTML = foodsList();
 });
 document.addEventListener('change', e => {
@@ -384,6 +439,19 @@ document.addEventListener('change', e => {
   save();
 });
 $('#mic').addEventListener('click', micPress);
+const commandHelp = $('#command-help'), commandSheet = $('#command-sheet');
+commandSheet.querySelector('ul').innerHTML = HELP.split('\n').slice(1)
+  .map(line => '<li>' + esc(line.replace(/^• /, '')) + '</li>').join('');
+commandHelp.addEventListener('click', () => {
+  commandSheet.hidden = !commandSheet.hidden;
+  commandHelp.setAttribute('aria-expanded', String(!commandSheet.hidden));
+});
+commandSheet.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !commandSheet.hidden) {
+    commandHelp.click();
+    commandHelp.focus();
+  }
+});
 $('#send').addEventListener('click', () => handle($('#cmd').value));
 $('#cmd').addEventListener('keydown', e => { if (e.key === 'Enter') handle($('#cmd').value); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { check2h(); checkUpdate(false); } });

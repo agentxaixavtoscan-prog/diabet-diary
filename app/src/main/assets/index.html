@@ -83,6 +83,21 @@ main { width:100%; max-width:860px; margin:0 auto }
 .row.time-edit input[type=datetime-local] { flex:1 1 190px; min-width:min(185px,100%); max-width:100% }
 .row.time-edit .btn { max-width:100%; margin-left:auto }
 .graph-link { color:#105c66; background:transparent; border:0; text-decoration:underline; padding:4px 0; font:inherit; font-weight:650 }
+#command-help { flex:0 0 42px; height:42px; border:0; border-radius:12px; background:#e4efed; color:#105c66; font-size:18px; font-weight:750 }
+#command-help[aria-expanded=true] { background:#105c66; color:white }
+#mic { flex:0 0 52px }
+#send { flex:0 0 44px }
+#command-sheet { max-height:40vh; overflow-y:auto; margin:4px 0 8px; padding:8px 12px; border:1px solid #d6e2df; border-radius:12px }
+#command-sheet h2 { font-size:16px; margin:4px 0 }
+.compact { padding:0 }
+.compact > summary { cursor:pointer; padding:12px; list-style:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; color:#173f45; font-weight:700; overflow-wrap:anywhere }
+.compact > summary::-webkit-details-marker { display:none }
+.compact > summary::before { content:"▸"; color:#105c66 }
+.compact[open] > summary::before { content:"▾" }
+.panel-total { font-size:13px; font-weight:550; color:#52666b }
+.panel-content { padding:0 12px 12px; min-width:0 }
+.history-actions { margin:-6px 0 10px }
+.remove-meal { color:#983232; background:#fdf1f0; border:0; border-radius:6px; padding:5px 8px; margin-top:4px; min-height:32px; font-size:13px }
 </style>
 </head>
 <body>
@@ -101,10 +116,14 @@ main { width:100%; max-width:860px; margin:0 auto }
 <main id="view"></main>
 <footer>
   <div id="say"></div>
+  <section id="command-sheet" class="commands" aria-labelledby="command-heading" tabindex="-1" hidden>
+    <h2 id="command-heading">Голосовые команды</h2><ul></ul>
+  </section>
   <div class="bar">
     <input id="cmd" aria-label="Текст команды" placeholder="или напиши команду" autocomplete="off">
     <button id="send" aria-label="Отправить команду">➤</button>
-    <button id="mic" aria-label="Голосовой ввод">🎤</button>
+    <button id="command-help" type="button" aria-label="Голосовые команды" aria-controls="command-sheet" aria-expanded="false">☷</button>
+    <button id="mic"  aria-label="Голосовой ввод">🎤</button>
   </div>
 </footer>
 <script src="core.js"></script>
