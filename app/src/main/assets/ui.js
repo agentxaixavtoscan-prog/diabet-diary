@@ -88,12 +88,19 @@ function viewMeal() {
 }
 
 /* ===== сутки ===== */
-let dayGraph = false;
+let dayGraph = false, graphFocus = null;
+function graphEventId(row) {
+  return row.type + '-' + row.m.id + (row.e ? '-' + row.e.id : '');
+}
+function graphTimeLink(row) {
+  return '<button class="graph-link" data-act="graphevent" data-id="' + esc(graphEventId(row)) +
+    '" aria-label="Показать на графике в ' + tstr(row.ts) + '">' + tstr(row.ts) + ' ↗</button>';
+}
 function viewDay() {
   const key = S.day || dkey(Date.now()), D = dayData(key);
   let h = '<div class="row" style="align-items:center"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="-1">‹</button><input type="date" id="dayin" value="' + key + '"><button class="btn g" style="flex:0 0 48px" data-act="dayshift" data-id="1">›</button></div>';
   h += '<div class="periods day-tabs"><button data-act="dayview" data-id="summary" aria-pressed="' + !dayGraph + '">Сводка</button><button data-act="dayview" data-id="graph" aria-pressed="' + dayGraph + '">График за сутки</button></div>';
-  if (dayGraph) return h + '<section class="card"><h3>Глюкоза · ммоль/л</h3><canvas id="glucose-chart" aria-label="График глюкозы за сутки"></canvas><div class="muted">◆ Еда · жёлтый выше 10 · красный ниже 3,9</div><p class="muted">Меняй масштаб двумя пальцами. Сдвигай график одним.</p><div id="graph-status" role="status"></div></section>';
+  if (dayGraph) return h + '<section class="card"><h3>Глюкоза · ммоль/л</h3><div id="graph-selection"></div><canvas id="glucose-chart" aria-label="График глюкозы за сутки"></canvas><div class="muted">🍽️ Приём пищи · 💉 Подколка · 🍬 Доп. еда<br> жёлтый выше 10 · красный ниже 3,9</div><p class="muted">Меняй масштаб двумя пальцами. Сдвигай график одним.</p><div id="graph-status" role="status"></div></section>';
   h += '<div class="card"><h3>Итого за сутки</h3><div class="dose"><div>Углеводов: <span class="big">' + fmt(D.carbs) + '</span> г (приёмов: ' + D.n + ')</div>' +
     '<div>Инсулин введено: <span class="big">' + unitsText(D.insRec + D.exIns) + '</span> ед' + (D.exIns ? ' <span class="muted">(в т.ч. доп. ' + unitsText(D.exIns) + ')</span>' : '') + '</div>' +
     (D.insPlanOnly ? '<div class="muted">Без записи «введено»: по расчёту ' + fmt(D.insPlanOnly) + ' ед</div>' : '') +
@@ -104,9 +111,9 @@ function viewDay() {
   D.rows.forEach(r => {
     if (r.type === 'meal') {
       const m = r.m;
-      h += '<tr><td>' + tstr(m.ts) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
-    } else if (r.type === 'xfood') h += '<tr><td>' + tstr(r.ts) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
-    else h += '<tr><td>' + tstr(r.ts) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td></td></tr>';
+      h += '<tr><td>' + graphTimeLink(r) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
+    } else if (r.type === 'xfood') h += '<tr><td>' + graphTimeLink(r) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
+    else h += '<tr><td>' + graphTimeLink(r) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td></td></tr>';
   });
   h += '</table></div></div>';
   const days = allDays();
@@ -298,7 +305,8 @@ document.addEventListener('click', async e => {
     else { b.dataset.sure = '1'; b.textContent = 'Точно удалить?'; }
   }
   else if (a === 'goday') { S.day = id; S.tab = 'day'; save(); render(); }
-  else if (a === 'dayview') { dayGraph = id === 'graph'; render(); }
+  else if (a === 'graphevent') { graphFocus = id; dayGraph = true; render(); $('#view').scrollTop = 0; }
+  else if (a === 'dayview') { graphFocus = null; dayGraph = id === 'graph'; render(); }
   else if (a === 'dayshift') { const d = new Date((S.day || dkey(Date.now())) + 'T12:00:00'); d.setDate(d.getDate() + (+id)); S.day = dkey(d.getTime()); save(); render(); }
   else if (a === 'foodsave') {
     const n = $('#fn').value.trim(), c = numv($('#fc').value);

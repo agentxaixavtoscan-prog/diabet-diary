@@ -6,34 +6,54 @@ async function mountDayGraph(key) {
   const day = new Date(key + 'T00:00:00'), start = +day;
   day.setDate(day.getDate() + 1);
   const end = +day, duration = end - start;
-  const meals = dayData(key).rows.filter(r => r.type === 'meal' || r.type === 'xfood');
-  let points = [], left = start, span = duration;
-  const pad = 32, top = 38;
+  const events = dayData(key).rows;
+  const symbols = {meal:'🍽️', xfood:'🍬', xins:'💉'};
+  const titles = {meal:'Приём пищи', xfood:'Доп. еда', xins:'Подколка'};
+  const selected = events.find(row => graphEventId(row) === graphFocus);
+  let points = [], span = selected ? 3600000 : duration;
+  let left = selected ? Math.max(start, Math.min(end-span, selected.ts-span/2)) : start;
+  if (selected) document.querySelector('#graph-selection').textContent =
+    symbols[selected.type] + ' ' + titles[selected.type] + ' · ' + tstr(selected.ts);
+  const pad = 32;
   const width = () => canvas.clientWidth - pad - 10;
   function draw() {
-    const w = canvas.clientWidth, h = canvas.clientHeight, scale = window.devicePixelRatio || 1;
+    const w = canvas.clientWidth, scale = window.devicePixelRatio || 1;
+    const x = t => pad + (t - left) / span * width();
+    const lanes = [], markers = [];
+    for (const row of events) {
+      if (row.ts < left || row.ts > left + span) continue;
+      const cx = Math.max(pad+12, Math.min(w-14, x(row.ts)));
+      let lane = lanes.findIndex(last => cx-last >= 26);
+      if (lane === -1) lane = lanes.length;
+      lanes[lane] = cx;
+      markers.push({row, cx, cy:32+lane*26});
+    }
+    const top = 25 + lanes.length*26, h = top+245;
+    canvas.style.height = h+'px';
     canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
     ctx.scale(scale, scale);
     const bottom = h - 10;
-    const x = t => pad + (t - left) / span * width();
-    const y = v => top + (20 - v) / 40 * (bottom - top);
+    const y = v => top + (25-v)/25 * (bottom-top);
     ctx.font = '12px sans-serif'; ctx.textAlign = 'right';
-    for (const v of [-20,-10,0,3.9,10,20]) {
+    for (const v of [0,3.9,10,15,20,25]) {
       ctx.fillStyle = '#42585c'; ctx.fillText(String(v).replace('.', ','),pad-4,y(v)+4);
       ctx.fillStyle = '#dce6e3'; ctx.fillRect(pad,y(v),width(),1);
     }
-    const step = [0.25,0.5,1,2,3,6,12].map(h => h*3600000).find(s => span/s <= width()/42) || duration;
+    const step = [(25-10)/25,0.5,1,2,3,6,12].map(h => h*3600000).find(s => span/s <= width()/42) || duration;
     for (let t=start+Math.ceil((left-start)/step)*step;t<=left+span;t+=step) {
       ctx.textAlign = 'center'; ctx.fillStyle = '#42585c';
       ctx.fillText(t===end?'24:00':tstr(t), Math.max(pad,Math.min(w-18,x(t))),14);
     }
-    ctx.save(); ctx.beginPath(); ctx.rect(pad,18,width(),bottom-18); ctx.clip();
-    for (const m of meals) {
-      ctx.fillStyle='#755399'; ctx.fillRect(x(m.ts),32,1,bottom-32);
-      ctx.textAlign='center'; ctx.fillText('◆',x(m.ts),31);
+    ctx.font = '17px sans-serif'; ctx.textAlign = 'center';
+    for (const {row,cx,cy} of markers) {
+      ctx.beginPath(); ctx.arc(cx,cy,11,0,Math.PI*2);
+      ctx.fillStyle = row===selected ? '#ffdf91' : '#e5efee'; ctx.fill();
+      if (row===selected) {ctx.strokeStyle='#7a5200'; ctx.lineWidth=2; ctx.stroke();}
+      ctx.fillStyle='#153535'; ctx.fillText(symbols[row.type],cx,cy+6);
     }
+    ctx.save(); ctx.beginPath(); ctx.rect(pad,top,width(),bottom-top); ctx.clip();
     const gradient = ctx.createLinearGradient(0,top,0,bottom);
-    for (const [pos,color] of [[0,'#d19a00'],[0.25,'#d19a00'],[0.25,'#167467'],[0.4025,'#167467'],[0.4025,'#ce3434'],[1,'#ce3434']]) gradient.addColorStop(pos,color);
+    for (const [pos,color] of [[0,'#d19a00'],[(25-10)/25,'#d19a00'],[(25-10)/25,'#167467'],[(25-3.9)/25,'#167467'],[(25-3.9)/25,'#ce3434'],[1,'#ce3434']]) gradient.addColorStop(pos,color);
     ctx.strokeStyle=gradient; ctx.fillStyle=gradient; ctx.lineWidth=2;
     let prev=null;
     for (const p of points) {
