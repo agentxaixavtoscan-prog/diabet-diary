@@ -98,6 +98,32 @@ main { width:100%; max-width:860px; margin:0 auto }
 .panel-content { padding:0 12px 12px; min-width:0 }
 .history-actions { margin:-6px 0 10px }
 .remove-meal { color:#983232; background:#fdf1f0; border:0; border-radius:6px; padding:5px 8px; margin-top:4px; min-height:32px; font-size:13px }
+.latest-meal { padding:0; border-top:3px solid #105c66; overflow:hidden }
+.latest-meal-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 12px; padding:12px 12px 8px }
+.latest-meal-heading h2 { font-size:17px; margin:0; color:#173f45 }
+.latest-meal > .card { margin:0; padding:4px 12px 12px; box-shadow:none; border:0 }
+.latest-meal .meal-caption { margin:0; padding:0 12px 12px }
+.latest-details { margin-top:12px; border:1px solid #d6e5e3; border-radius:12px; background:#f7fbfa; overflow:hidden }
+.latest-details > summary { cursor:pointer; padding:10px 12px; min-height:44px; margin:0; list-style:none; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; color:#105c66; font-weight:750 }
+.latest-details > summary::-webkit-details-marker { display:none }
+.latest-details > summary::before { content:"▸"; }
+.latest-details[open] > summary::before { content:"▾"; }
+.latest-details[open] > summary { border-bottom:1px solid #d6e5e3 }
+.latest-details-hint { margin-left:auto; font-size:13px; font-weight:550; color:#52666b }
+.latest-detail-body { padding:12px; min-width:0 }
+.latest-fields { display:grid; grid-template-columns:minmax(0, .7fr) minmax(0, 1.3fr); gap:8px }
+.latest-fields label, .latest-time label { display:grid; min-width:0; gap:4px; font-size:13px; color:#445e61 }
+.latest-fields input, .latest-time input { width:100%; min-width:0; max-width:100%; box-sizing:border-box }
+.latest-detail-body .btn { min-height:44px; padding:8px 10px; white-space:normal; line-height:1.2; margin:0; border-radius:9px; font-weight:650 }
+.latest-detail-body .latest-save { width:100%; margin-top:8px; background:#105c66; color:white }
+.latest-detail-body .latest-secondary { background:#e4efed; color:#105c66 }
+.latest-detail-body .latest-danger { background:#fff3f1; color:#982f30; border:1px solid #f1cfca }
+.latest-time, .latest-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:end; margin-top:12px }
+.latest-detail-body .row.injection { flex-wrap:wrap; gap:6px }
+.latest-detail-body .row.injection input { min-width:0; max-width:100% }
+.latest-details summary:focus-visible, .latest-detail-body button:focus-visible { outline:2px solid #105c66; outline-offset:-2px }
+@media (max-width:380px) { .latest-fields, .latest-time { grid-template-columns:1fr } }
+
 </style>
 </head>
 <body>

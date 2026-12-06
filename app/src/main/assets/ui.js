@@ -47,7 +47,7 @@ function setupHint() {
 function extraEditor(m, e) {
   return '<div class="ex row injection">💉 Подколка<input type="datetime-local" aria-label="Дата и время подколки" id="et-' + m.id + '-' + e.id + '" value="' + dtLocal(e.ts) + '"><input aria-label="Доза подколки в единицах" id="eu-' + m.id + '-' + e.id + '" inputmode="decimal" value="' + unitsText(e.units) + '" style="max-width:70px"><button class="btn g" style="flex:0 0 auto" data-act="saveex" data-id="' + m.id + '" data-k="' + e.id + '" aria-label="Сохранить подколку">Сохранить</button><button class="x" data-act="delex" data-id="' + m.id + '" data-k="' + e.id + '">✕</button></div>';
 }
-function mealCard(m, edit) {
+function mealCard(m, edit, latest = false) {
   if (m.injectionOnly) return '<div class="card"><h3>Подколки</h3>' + m.extras.map(e => extraEditor(m, e)).join('') + '</div>';
   const T = totals(m);
   const rows = m.items.map((i, k) => '<tr><td>' + esc(cap(i.name)) + '</td><td class="n">' + (i.left > 0 ? fmtg(i.grams) + '→' + fmtg(i.grams - i.left) : fmtg(i.grams)) + ' г</td><td class="n">' + fmt(itemEaten(i)) + (i.left > 0 ? ' <s class="muted">' + fmt(itemPlan(i)) + '</s>' : '') + '</td>' + (edit ? '<td class="n"><button class="x" data-act="delitem" data-id="' + m.id + '" data-k="' + k + '">✕</button></td>' : '') + '</tr>').join('');
@@ -58,7 +58,17 @@ function mealCard(m, edit) {
   if (T.eat !== T.plan) h += '<div>По съеденному: <b>' + fmt(T.doseEat) + '</b> ед</div>';
   if (m.given != null) h += '<div>Введено: <b>' + unitsText(m.given) + '</b> ед' + (m.givenTs ? ' <span class="muted">в ' + tstr(m.givenTs) + '</span>' : '') + '</div>';
   h += '</div>';
-  if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row time-edit" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
+  if (latest) {
+    const key = 'meal-details-' + m.id;
+    const hint = m.given != null ? unitsText(m.given) + ' ед' + (m.givenTs ? ' · ' + tstr(m.givenTs) : '') : 'Не записан';
+    h += '<details class="latest-details" data-panel="' + key + '"' + (expandedPanels.get(key) ? ' open' : '') +
+      '><summary><span>Основной укол</span><span class="latest-details-hint">' + hint + '</span></summary>' +
+      '<div class="latest-detail-body"><div class="latest-fields"><label>Введено, ед<input id="gu-' + m.id +
+      '" inputmode="decimal" placeholder="Ед." value="' + (m.given != null ? unitsText(m.given) : '') +
+      '"></label><label>Дата и время укола<input type="datetime-local" id="gt-' + m.id + '" value="' +
+      dtLocal(m.givenTs || m.ts) + '"></label></div>' +
+      '<button class="btn latest-save" type="button" data-act="savegiven" data-id="' + m.id + '">Сохранить укол</button>';
+  } else if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row time-edit" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
   m.extras.forEach(e => {
     if (e.kind === 'food' && e.items.length) {
       const items = e.items.map((item, index) =>
@@ -75,7 +85,13 @@ function mealCard(m, edit) {
   const b0 = m.bg0, b2 = m.bg2, dl = S.settings.delay / 60;
   h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
   h += '<div>Через ' + dl + ' ч: <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + (b2 ? bgTxt(b2) : 'ещё не наступило') + '</b>' + (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v - b0.v >= 0 ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
-  if (edit && !m.injectionOnly) {
+  if (latest) {
+    h += '<div class="latest-time"><label>Дата и время приёма<input type="datetime-local" id="tm-' + m.id +
+      '" value="' + dtLocal(m.ts) + '"></label>' +
+      '<button class="btn latest-secondary" type="button" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>' +
+      '<div class="latest-actions"><button class="btn latest-secondary" type="button" data-act="finish">Завершить приём</button>' +
+      '<button class="btn latest-danger" type="button" data-act="delmeal" data-id="' + m.id + '">Удалить приём</button></div></div></details>';
+  } else if (edit && !m.injectionOnly) {
     h += '<div class="row time-edit" style="margin-top:6px"><input type="datetime-local" id="tm-' + m.id + '" value="' + dtLocal(m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="settime" data-id="' + m.id + '">Сменить время</button></div>';
     h += '<div><button class="btn g" data-act="finish">Завершить приём</button><button class="btn g" data-act="delmeal" data-id="' + m.id + '">Удалить приём</button></div>';
   }
@@ -103,9 +119,14 @@ function viewMeal() {
   if (!m) return h;
   const T = totals(m);
   const title = S.mode === 'extra' ? 'Добавка к предыдущему приёму' : S.mode === 'meal' ? 'Текущий приём' : 'Последний приём';
-  return h + compactPanel('meal-' + m.id, title, compactTotal(T.total, (m.given || 0) + T.exI),
-    mealCard(m, true) + '<p class="muted">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>',
-    !!S.mode);
+  const caption = '<p class="muted meal-caption">Расчёт дозы — по заданным в настройках коэффициентам. Сверяй с рекомендациями врача.</p>';
+  const total = compactTotal(T.total, (m.given || 0) + T.exI);
+  if (!S.mode) {
+    return h + '<section class="card latest-meal" aria-labelledby="latest-meal-title"><div class="latest-meal-heading">' +
+      '<h2 id="latest-meal-title">Последний приём</h2><span class="panel-total">' + total + '</span></div>' +
+      mealCard(m, true, true) + caption + '</section>';
+  }
+  return h + compactPanel('meal-' + m.id, title, total, mealCard(m, true) + caption, true);
 }
 
 /* ===== сутки ===== */
