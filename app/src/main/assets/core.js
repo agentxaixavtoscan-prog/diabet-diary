@@ -290,32 +290,101 @@ async function nsAt(ts) {
   r.sort((x, y) => Math.abs(x.date - ts) - Math.abs(y.date - ts));
   return conv(r[0]);
 }
+function followUpAt(m) {
+  if (m.injectionOnly || !(m.given > 0) || !m.givenTs) return null;
+  return m.givenTs + S.settings.delay * 60000;
+}
+const followUpAttempts = new WeakMap();
+async function fetchFollowUp(m, manual = false) {
+  const due = followUpAt(m), now = Date.now();
+  if (!S.settings.url || due == null || m.bg2 || now < due) return;
+  if (!manual && now > due + 72 * 3600000) return;
+  const previous = followUpAttempts.get(m);
+  if (previous?.due === due && now-previous.at < 5*60000) return;
+  const request = {due,at:now};
+  followUpAttempts.set(m,request);
+  try {
+    const reading = await nsAt(due);
+    if (followUpAttempts.get(m) !== request || followUpAt(m) !== due || m.bg2 || !S.meals.includes(m)) return;
+    if (!reading && now <= due + 40*60000) return;
+    m.bg2 = reading || {v:null, ts:null, dir:''};
+    save(); render();
+    if (reading && !manual && now-due < 20*60000) {
+      say('Прошло ' + S.settings.delay/60 + ' ч после основного укола. Сахар ' + fmt(reading.v) + ', ' + bgState(reading.v) + '.');
+    }
+  } catch (error) { /* Retry on the next scheduled check. */ }
+}
 async function fillBg(m, live) {
-  try { const e = live ? await nsLatest() : await nsAt(m.ts); if (e) m.bg0 = e; } catch (x) {}
-  const due = m.ts + S.settings.delay * 60000;
-  if (due <= Date.now()) { try { const e = await nsAt(due); if (e) m.bg2 = e; } catch (x) {} }
-  save();
+  const ts = m.ts;
+  try {
+    const e = live ? await nsLatest() : await nsAt(ts);
+    if (e && m.ts === ts && S.meals.includes(m)) { m.bg0 = e; save(); }
+  } catch (error) {}
+  await fetchFollowUp(m,true);
 }
 const bgTxt = b => (b && b.v != null) ? fmt(b.v) + (ARR[b.dir] ? ' ' + ARR[b.dir] : '') + ' (' + tstr(b.ts) + ')' : '—';
 function bgState(v) { const s = S.settings; return v < s.low ? 'ниже цели' : v > s.high ? 'выше цели' : 'в цели'; }
 function bgCls(v) { const s = S.settings; return v < s.low ? 'lo' : v > s.high ? 'hi' : 'ok'; }
-const TRY = {};
 async function check2h() {
   if (!S.settings.url) return;
-  const now = Date.now(), delay = S.settings.delay * 60000;
-  for (const m of S.meals) {
-    const due = m.ts + delay;
-    if (m.injectionOnly || m.bg2 || now < due || now > m.ts + 72 * 3600000) continue;
-    if (TRY[m.id] && now - TRY[m.id] < 5 * 60000) continue;
-    TRY[m.id] = now;
-    try {
-      const e = await nsAt(due);
-      if (e) {
-        m.bg2 = e; save(); render();
-        if (now - due < 20 * 60000) say('Прошло ' + S.settings.delay / 60 + ' ч после приёма. Сахар ' + fmt(e.v) + ', ' + bgState(e.v) + '.');
-      } else if (now > due + 40 * 60000) { m.bg2 = { v: null, ts: null, dir: '' }; save(); render(); }
-    } catch (e) {}
+  for (const m of S.meals) await fetchFollowUp(m);
+}
+
+const undoSteps = [];
+function rememberStep(label, valid, revert) {
+  undoSteps.push({label,valid,revert});
+  if (undoSteps.length > 30) undoSteps.shift();
+}
+function lastStep() {
+  while (undoSteps.length && !undoSteps[undoSteps.length-1].valid()) undoSteps.pop();
+  return undoSteps[undoSteps.length-1];
+}
+function undoEntry() {
+  if (P) {
+    P = null;
+    ttsAfter = false;
+    return say('Уточнение отменено.');
   }
+  const step = lastStep();
+  if (!step) return;
+  undoSteps.pop();
+  step.revert();
+  save();
+  say('Отменено · ' + step.label, false, 'Отменено.');
+}
+function recordPrimary(m, units, ts) {
+  if (m.given === units && m.givenTs === ts) return;
+  const before = {given:m.given, givenTs:m.givenTs, bg2:m.bg2};
+  const shifted = ts !== m.givenTs;
+  rememberStep(units == null ? 'Удаление укола' : 'Укол ' + unitsText(units) + ' ед · ' + tstr(ts),
+    () => S.meals.includes(m), () => {
+      followUpAttempts.delete(m);
+      m.given = before.given;
+      m.givenTs = before.givenTs;
+      if (shifted) m.bg2 = before.bg2;
+      fetchFollowUp(m,true);
+    });
+  m.given = units;
+  m.givenTs = ts;
+  if (shifted) {
+    followUpAttempts.delete(m);
+    m.bg2 = null;
+    fetchFollowUp(m,true);
+  }
+}
+function editExtraInsulin(m, event, units, ts) {
+  if (event.units === units && event.ts === ts) return;
+  const before = {units:event.units, ts:event.ts};
+  rememberStep('Правка подколки · ' + tstr(ts), () => S.meals.includes(m) && m.extras.includes(event),
+    () => Object.assign(event,before));
+  Object.assign(event,{units,ts});
+}
+function rememberFoods() {
+  const before = S.foods.map(f => ({...f}));
+  const current = S.foods;
+  rememberStep('Изменение справочника', () => S.foods === current, () => {
+    current.splice(0,current.length,...before);
+  });
 }
 
 /* ===== голос / вывод ===== */

@@ -47,6 +47,12 @@ function setupHint() {
 function extraEditor(m, e) {
   return '<div class="ex row injection">💉 Подколка<input type="datetime-local" aria-label="Дата и время подколки" id="et-' + m.id + '-' + e.id + '" value="' + dtLocal(e.ts) + '"><input aria-label="Доза подколки в единицах" id="eu-' + m.id + '-' + e.id + '" inputmode="decimal" value="' + unitsText(e.units) + '" style="max-width:70px"><button class="btn g" style="flex:0 0 auto" data-act="saveex" data-id="' + m.id + '" data-k="' + e.id + '" aria-label="Сохранить подколку">Сохранить</button><button class="x" data-act="delex" data-id="' + m.id + '" data-k="' + e.id + '">✕</button></div>';
 }
+function followUpLabel(m) {
+  const due = followUpAt(m);
+  if (due == null) return 'Отсчёт начнётся после записи основного укола.';
+  return 'Контроль через ' + S.settings.delay/60 + ' ч после укола · ' +
+    (dkey(due) === dkey(m.ts) ? '' : dstr(due) + ' ') + tstr(due);
+}
 function mealCard(m, edit, latest = false) {
   if (m.injectionOnly) return '<div class="card"><h3>Подколки</h3>' + m.extras.map(e => extraEditor(m, e)).join('') + '</div>';
   const T = totals(m);
@@ -65,10 +71,10 @@ function mealCard(m, edit, latest = false) {
       '><summary><span>Основной укол</span><span class="latest-details-hint">' + hint + '</span></summary>' +
       '<div class="latest-detail-body"><div class="latest-fields"><label>Введено, ед<input id="gu-' + m.id +
       '" inputmode="decimal" placeholder="Ед." value="' + (m.given != null ? unitsText(m.given) : '') +
-      '"></label><label>Дата и время укола<input type="datetime-local" id="gt-' + m.id + '" value="' +
-      dtLocal(m.givenTs || m.ts) + '"></label></div>' +
+      '"></label><label>Время укола (пусто — сейчас)<input type="datetime-local" id="gt-' + m.id + '" value="' +
+      (m.givenTs ? dtLocal(m.givenTs) : '') + '"></label></div>' +
       '<button class="btn latest-save" type="button" data-act="savegiven" data-id="' + m.id + '">Сохранить укол</button>';
-  } else if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · доза и время</label><div class="row time-edit" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + dtLocal(m.givenTs || m.ts) + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
+  } else if (!m.injectionOnly && (edit || m.given != null)) h += '<label>Основной укол · пустое время — сейчас</label><div class="row time-edit" style="align-items:center"><input id="gu-' + m.id + '" inputmode="decimal" placeholder="введено, ед" value="' + (m.given != null ? unitsText(m.given) : '') + '" style="max-width:90px"><input type="datetime-local" id="gt-' + m.id + '" value="' + (m.givenTs ? dtLocal(m.givenTs) : '') + '"><button class="btn g" style="flex:0 0 auto" data-act="savegiven" data-id="' + m.id + '">💉 Сохранить</button></div>';
   m.extras.forEach(e => {
     if (e.kind === 'food' && e.items.length) {
       const items = e.items.map((item, index) =>
@@ -82,9 +88,16 @@ function mealCard(m, edit, latest = false) {
     if (e.kind === 'insulin') h += extraEditor(m, e);
   });
   if (m.extras.length) h += '<div>Всего углеводов с добавками: <b>' + fmt(T.total) + '</b> г</div>';
-  const b0 = m.bg0, b2 = m.bg2, dl = S.settings.delay / 60;
+  const b0 = m.bg0, b2 = m.bg2;
   h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
-  h += '<div>Через ' + dl + ' ч: <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + (b2 ? bgTxt(b2) : 'ещё не наступило') + '</b>' + (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v - b0.v >= 0 ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
+  const due = followUpAt(m);
+  if (due != null || b2) {
+    const historical = b2 && (due == null || (b2.ts && Math.abs(b2.ts-due) > 20*60000));
+    const title = historical ? 'Сохранённый замер' : followUpLabel(m);
+    const value = b2 ? bgTxt(b2) : due > Date.now() ? 'ожидается' : 'нет показаний';
+    h += '<div>' + title + ' · <b class="' + (b2 && b2.v != null ? bgCls(b2.v) : '') + '">' + value + '</b>' +
+      (b0 && b2 && b0.v != null && b2.v != null ? ' · Δ ' + (b2.v >= b0.v ? '+' : '') + fmt(b2.v - b0.v) : '') + '</div>';
+  } else h += '<div class="muted">' + followUpLabel(m) + '</div>';
   if (latest) {
     h += '<div class="latest-time"><label>Дата и время приёма<input type="datetime-local" id="tm-' + m.id +
       '" value="' + dtLocal(m.ts) + '"></label>' +
@@ -101,7 +114,8 @@ function pastForm() {
   return '<div class="card"><h3>Приём за прошлое время</h3><label>Дата и время</label><input type="datetime-local" id="pm-dt" value="' + dtLocal(Date.now() - 3600000) + '">' +
     '<label>Что ел (по строке или через запятую): картошка 100 г</label><textarea id="pm-food" rows="3"></textarea>' +
     '<div class="row"><div><label>Введено инсулина, ед (если помнишь)</label><input id="pm-ins" inputmode="decimal"></div><div><label>Сахар при приёме (если нет в Nightscout)</label><input id="pm-bg0" inputmode="decimal"></div></div>' +
-    '<label>Сахар через ' + S.settings.delay / 60 + ' ч (если нет в Nightscout)</label><input id="pm-bg2" inputmode="decimal">' +
+    '<label>Время основного укола (пусто — время прошлого приёма)</label><input id="pm-injection" type="datetime-local">' +
+    '<label>Сахар через ' + S.settings.delay / 60 + ' ч после укола (если нет в Nightscout)</label><input id="pm-bg2" inputmode="decimal">' +
     '<div id="pm-err" class="lo"></div><button class="btn" data-act="pastsave">Сохранить приём</button></div>';
 }
 function zoneBanner() {
@@ -335,6 +349,7 @@ window.restoreDiary = text => {
     if (!confirm(message)) return;
     if (window.Android?.configureGlucoseAlerts) Android.configureGlucoseAlerts(JSON.stringify({enabled:false}));
     writeDiary(restored);
+    undoSteps.length = 0;
     S = restored;
     alert('Дневник восстановлен.');
     location.reload();
@@ -348,7 +363,7 @@ function viewSet() {
   h += '<div class="card"><button class="btn g" data-act="tab" data-id="alerts">Открыть уведомления</button></div>';
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
-  h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка сахара через, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
+  h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка после основного укола, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
   h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
   h += '<div class="card"><h3>Резервная копия дневника</h3><p>История хранится на этом телефоне. Копия содержит записи, продукты, настройки и ключ Nightscout.</p><button class="btn" data-act="backup">Сохранить копию</button><button class="btn g" data-act="restore">Восстановить из файла</button></div>';
   h += '<div class="card"><h3>Версия</h3><div>Установлена: <b>' + esc(appVer()) + '</b></div><button class="btn" data-act="updnow">⟳ Обновить сейчас</button><div class="muted" style="margin-top:6px">' + esc(UPDMSG) + '</div></div>';
@@ -359,6 +374,9 @@ function render() {
   const v = { meal: viewMeal, day: viewDay, hist: viewHist, alerts: alertPanel, foods: viewFoods, an: viewAn, set: viewSet }[S.tab] || viewMeal;
   rememberPanels($('#view'));
   $('#view').innerHTML = v();
+  const undo = $('#undo-entry'), step = lastStep();
+  undo.disabled = !P && !step;
+  undo.textContent = '↶ Шаг назад' + (P ? ' · Уточнение' : step ? ' · ' + step.label : '');
   renderUpd();
   if (S.tab === 'alerts') refreshAlertPanel();
   if (S.tab === 'day' && dayGraph) mountDayGraph(S.day || dkey(Date.now()));
@@ -380,22 +398,30 @@ async function pastSave() {
   const r = resolveSegs(splitSegs($('#pm-food').value));
   if (r.errs.length) { err.innerHTML = r.errs.map(esc).join('<br>') + '<br>Добавь продукт на вкладке «Продукты» и повтори.'; return; }
   if (!r.items.length) { err.textContent = 'Напиши, что ел.'; return; }
-  const m = mkMeal(ts); m.items = r.items;
-  const ins = numv($('#pm-ins').value); if (ins != null) { m.given = ins; m.givenTs = ts; }
-  const b0 = numv($('#pm-bg0').value), b2 = numv($('#pm-bg2').value);
-  if (b0 != null) m.bg0 = { v: b0, ts, dir: '' };
-  if (b2 != null) m.bg2 = { v: b2, ts: ts + S.settings.delay * 60000, dir: '' };
-  S.cur = m.id; S.mode = null; PAST = false; save(); render();
-  const need0 = b0 == null, need2 = b2 == null && ts + S.settings.delay * 60000 <= Date.now();
-  if (need0 || need2) {
-    if (need0) { try { const e = await nsAt(ts); if (e) m.bg0 = e; } catch (x) {} }
-    if (need2) { try { const e = await nsAt(ts + S.settings.delay * 60000); if (e) m.bg2 = e; } catch (x) {} }
-    save(); render();
+  const ins = numv($('#pm-ins').value), injection = $('#pm-injection').value;
+  const givenTs = injection ? new Date(injection).getTime() : ts;
+  if (($('#pm-ins').value.trim() || injection) && (!(ins > 0) || !Number.isFinite(givenTs) || givenTs > Date.now())) {
+    err.textContent = 'Проверь дозу и время основного укола.'; return;
   }
+  const m = mkMeal(ts); m.items = r.items;
+  if (ins != null) { m.given = ins; m.givenTs = givenTs; }
+  const b0 = numv($('#pm-bg0').value), b2 = numv($('#pm-bg2').value);
+  if (b0 != null) m.bg0 = {v:b0, ts, dir:''};
+  if (b2 != null) m.bg2 = {v:b2, ts:givenTs + S.settings.delay*60000, dir:''};
+  const previous = {cur:S.cur,mode:S.mode,extra:S.extra};
+  rememberStep('Прошлый приём · ' + tstr(ts), () => S.meals.includes(m), () => {
+    S.meals = S.meals.filter(x => x !== m);
+    if (S.cur === m.id) Object.assign(S,previous);
+  });
+  S.cur = m.id; S.mode = null; S.extra = null; PAST = false; save(); render();
+  if (b0 == null) await fillBg(m,false);
+  else await fetchFollowUp(m,true);
+  render();
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act, id = b.dataset.id, k = b.dataset.k;
+  if (a === 'undoentry') return undoEntry();
   if (a === 'tab') { S.tab = id; save(); render(); }
   else if (a === 'finish') finishCmd();
   else if (a === 'pasttoggle') { PAST = !PAST; render(); }
@@ -403,7 +429,7 @@ document.addEventListener('click', async e => {
   else if (a === 'settime') {
     const m = S.meals.find(x => String(x.id) === id), v = $('#tm-' + id).value, ts = new Date(v).getTime();
     if (!m || isNaN(ts) || ts > Date.now()) return;
-    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null; m.bg2 = null;
+    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null;
     save(); render(); fillBg(m, false).then(render);
   }
   else if (a === 'delitem') { const m = S.meals.find(x => String(x.id) === id); m.items.splice(+k, 1); save(); render(); }
@@ -446,6 +472,7 @@ document.addEventListener('click', async e => {
       $(bulk ? '#bulk-error' : '#food-error').textContent = (bulk ? 'Строка ' + lineNumber + '. ' : '') + error.message;
       return;
     }
+    if (changes.length) rememberFoods();
     for (const change of changes) {
       const current = S.foods.find(x => norm(x.name) === norm(change.name));
       if (current) {
@@ -472,18 +499,21 @@ document.addEventListener('click', async e => {
     $('#fa').value = (f.alias || []).join(', ');
     $('#view').scrollTop = 0;
   }
-  else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); $('[data-panel=foods-list] .panel-total').textContent = 'Продуктов: ' + S.foods.length; }
+  else if (a === 'fooddel') { rememberFoods(); S.foods.splice(+k, 1); save(); render(); }
   else if (a === 'exp') exportExcel(id);
   else if (a === 'chkupd') checkUpdate(true);
   else if (a === 'doupd') { updateNow(); }
   else if (a === 'updnow') updateNow();
   else if (a === 'savegiven') {
-    const m = S.meals.find(x => String(x.id) === id), u = numv($('#gu-' + id).value), ts = new Date($('#gt-' + id).value).getTime();
+    const m = S.meals.find(x => String(x.id) === id), u = numv($('#gu-' + id).value);
     if (!m) return;
-    if (!$('#gu-' + id).value.trim()) { m.given = null; m.givenTs = null; }
+    const entered = $('#gt-' + id).value;
+    let ts = entered ? new Date(entered).getTime() : Date.now();
+    if (m.givenTs && dtLocal(m.givenTs) === entered) ts = m.givenTs;
+    if (!$('#gu-' + id).value.trim()) recordPrimary(m,null,null);
     else {
       if (!Number.isFinite(u) || u <= 0 || Math.abs(u * 1000 - Math.round(u * 1000)) > 1e-8 || !Number.isFinite(ts) || ts > Date.now()) return say('Проверь дозу и время укола.');
-      m.given = u; m.givenTs = ts;
+      recordPrimary(m,u,ts);
     }
     save(); render();
   }
@@ -492,7 +522,7 @@ document.addEventListener('click', async e => {
     if (!ev) return;
     const u = numv($('#eu-' + id + '-' + k).value), ts = new Date($('#et-' + id + '-' + k).value).getTime();
     if (!Number.isFinite(u) || u <= 0 || Math.abs(u * 1000 - Math.round(u * 1000)) > 1e-8 || !Number.isFinite(ts) || ts > Date.now()) return say('Проверь дозу и время подколки.');
-    ev.units = u; ev.ts = ts;
+    editExtraInsulin(m,ev,u,ts);
     save(); render();
   }
   else if (a === 'delexfood') {

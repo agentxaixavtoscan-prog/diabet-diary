@@ -146,6 +146,8 @@ main { width:100%; max-width:860px; margin:0 auto }
   .nutrients td.n,.nutrients th:not(:first-child) { text-align:left; white-space:normal; overflow-wrap:anywhere }
   .nutrients,.nutrients tbody { display:block }
 }
+#undo-entry { display:block; max-width:100%; min-height:36px; border:0; border-radius:9px; padding:6px 12px; margin-bottom:4px; background:#e4efed; color:#105c66; font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+#undo-entry:disabled { display:none }
 </style>
 </head>
 <body>
@@ -164,6 +166,7 @@ main { width:100%; max-width:860px; margin:0 auto }
 <div id="upd"></div>
 <main id="view"></main>
 <footer>
+  <button id="undo-entry" type="button" data-act="undoentry" disabled>↶ Шаг назад</button>
   <div id="say"></div>
   <section id="command-sheet" class="commands" aria-labelledby="command-heading" tabindex="-1" hidden>
     <h2 id="command-heading">Голосовые команды</h2><ul></ul>

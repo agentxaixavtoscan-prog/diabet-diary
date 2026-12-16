@@ -67,12 +67,20 @@ function addFromText(raw, target, prefix) {
 }
 function pushItem(target, item) {
   const m = S.meals.find(x => x.id === target.mealId);
+  let group = m;
   if (target.kind === 'meal') m.items.push(item);
   else {
     let ev = m.extras.find(e => e.id === target.evId);
     if (!ev) { ev = { id: target.evId, kind: 'food', ts: Date.now(), items: [] }; m.extras.push(ev); }
     ev.items.push(item);
+    group = ev;
   }
+  rememberStep(cap(item.name) + ' · ' + fmtg(item.grams) + ' г',
+    () => S.meals.includes(m) && (group === m || m.extras.includes(group)) && group.items.includes(item),
+    () => {
+      group.items.splice(group.items.indexOf(item),1);
+      if (group !== m && !group.items.length) m.extras = m.extras.filter(e => e !== group);
+    });
   save();
 }
 function processSegs(segs, target, lines) {
@@ -128,6 +136,7 @@ function pending(t) {
     const n = firstNum(t);
     if (n == null) return say('Не понял число. Сколько углеводов на 100 г для «' + cap(P.cur.name) + '»?', true);
     const p = P; P = null;
+    rememberFoods();
     S.foods.push({ id: slug(p.cur.name), name: p.cur.name, c100: n, alias: [] });
     pushItem(p.target, { name: p.cur.name, grams: p.cur.grams, c100: n });
     p.lines.push('В таблицу: ' + cap(p.cur.name) + ' — ' + fmt(n) + ' у/100 г');
@@ -156,6 +165,7 @@ function pending(t) {
 }
 function upsertFood(name, c) {
   const n = norm(name); const f = S.foods.find(x => foodNames(x).some(y => norm(y) === n));
+  rememberFoods();
   if (f) f.c100 = c; else S.foods.push({ id: slug(name), name: n, c100: c, alias: [] });
   S.foods.sort((a, b) => a.name.localeCompare(b.name, 'ru')); save();
   acknowledge((f ? 'Обновлено: ' : 'Записано: ') + cap(f ? f.name : n) + ' — ' + fmt(c) + ' у на 100 г.');
@@ -190,6 +200,8 @@ function leftCmd(t) {
 function applyLeft(mealId, k, a) {
   const m = S.meals.find(x => x.id === mealId), it = m.items[k];
   const left = a.p != null ? it.grams * a.p / 100 : a.g;
+  const previous = it.left;
+  rememberStep('Остаток · ' + it.name, () => S.meals.includes(m) && m.items.includes(it), () => { it.left = previous; });
   it.left = r1(Math.min(it.grams, (it.left || 0) + left)); save();
   const T = totals(m);
   const lines = ['Не доел ' + fmtg(it.left) + ' г «' + cap(it.name) + '». Съедено ' + fmtg(it.grams - it.left) + ' г = ' + fmt(itemEaten(it)) + ' у.',
@@ -252,8 +264,14 @@ function insulinCmd(raw) {
   if (extra || m.injectionOnly) {
     let id = Date.now();
     while (m.extras.some(e => e.id === id)) id++;
-    m.extras.push({ id, kind: 'insulin', ts, units: u });
-  } else { m.given = u; m.givenTs = ts; }
+    const event = {id,kind:'insulin',ts,units:u};
+    m.extras.push(event);
+    rememberStep('Подколка ' + unitsText(u) + ' ед · ' + tstr(ts),
+      () => S.meals.includes(m) && m.extras.includes(event), () => {
+        m.extras = m.extras.filter(e => e !== event);
+        if (m.injectionOnly && !m.extras.length) S.meals = S.meals.filter(x => x !== m);
+      });
+  } else recordPrimary(m,u,ts);
   save();
   acknowledge('Записано: ' + unitsText(u) + ' ед., ' + dstr(ts) + ' в ' + tstr(ts) + '.');
 }
@@ -263,7 +281,8 @@ function insTimeCmd(raw) {
   if (!m || (extra ? !event : m.given == null)) return say('Такой записи нет. Выбери нужную запись в истории.');
   let entry;
   try { entry = injectionTime(raw, extra ? event.ts : (m.givenTs || m.ts)); } catch (e) { return say(e.message); }
-  if (extra) event.ts = entry.ts; else m.givenTs = entry.ts;
+  if (extra) editExtraInsulin(m,event,event.units,entry.ts);
+  else recordPrimary(m,m.given,entry.ts);
   save();
   acknowledge('Время ' + (extra ? 'подколки' : 'укола') + ' исправлено: ' + dstr(entry.ts) + ' в ' + tstr(entry.ts) + '.');
 }
@@ -272,7 +291,7 @@ function finishCmd() {
   if (!m) return say('Нет открытого приёма.');
   S.mode = null; S.extra = null; save();
   const T = totals(m);
-  acknowledge('Приём завершён. Всего ' + fmt(T.total) + ' у. Доза ' + fmt(T.dosePlan) + ' ед. Сахар через ' + S.settings.delay / 60 + ' ч подтянется из Nightscout.');
+  acknowledge('Приём завершён. Всего ' + fmt(T.total) + ' у. Доза ' + fmt(T.dosePlan) + ' ед. ' + followUpLabel(m));
 }
 async function sugarCmd() {
   try { const e = await nsLatest(); if (!e) return say('Нет данных.'); say('Сахар ' + fmt(e.v) + ' ' + (ARR[e.dir] || '') + ', ' + bgState(e.v) + ' (' + tstr(e.ts) + ').'); }
