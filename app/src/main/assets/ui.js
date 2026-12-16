@@ -163,7 +163,7 @@ function viewDay() {
   const allIns = days.reduce((sum, d) => sum + d.data.insRec + d.data.exIns, 0);
   const allBody = '<div class="scroll"><table><tr><th>День</th><th class="n">Приёмов</th><th class="n">Углев.</th><th class="n">Инсулин</th></tr>' +
     days.map(({ key: k, data: d }) => { return '<tr data-act="goday" data-id="' + k + '"><td>' + k.split('-').reverse().join('.') + '</td><td class="n">' + d.n + '</td><td class="n">' + fmt(d.carbs) + '</td><td class="n">' + unitsText(d.insRec + d.exIns) + '</td></tr>'; }).join('') +
-    '</table></div><button class="btn" data-act="exp" data-id="meals">Экспорт приёмов CSV</button><button class="btn g" data-act="exp" data-id="days">Экспорт по дням CSV</button>';
+    '</table></div><button class="btn" data-act="exp" data-id="meals">Приёмы в Excel</button><button class="btn g" data-act="exp" data-id="days">По дням в Excel</button>';
   return h + compactPanel('all-days', 'Все дни', 'Дней: ' + days.length + ' · ' + compactTotal(allCarbs, allIns), allBody);
 }
 
@@ -207,17 +207,57 @@ function histList() {
 function viewHist() { return '<input id="hq" placeholder="Поиск по продукту, например: булочка" value="' + esc(S.q || '') + '"><div id="hlist">' + histList() + '</div>'; }
 
 /* ===== продукты ===== */
+function tailDuration(minutes) {
+  return minutes == null ? '' : pad(Math.floor(minutes/60)) + ':' + pad(minutes%60);
+}
+function parseTailDuration(text) {
+  if (!text.trim()) return null;
+  const match = text.trim().match(/^(\d+):([0-5]\d)$/);
+  const minutes = match && Number(match[1])*60 + Number(match[2]);
+  if (!minutes || minutes*60000 > MAX_TAIL_DELAY) throw Error('Укажи интервал в часах и минутах, например 02:30.');
+  return minutes;
+}
 function foodsList() {
   const f = norm($('#ff') ? $('#ff').value : '');
   const a = S.foods.map((x, k) => ({ x, k })).filter(o => !f || foodNames(o.x).some(n => norm(n).includes(f)));
-  return '<table><tr><th>Продукт</th><th class="n">У на 100 г</th><th></th></tr>' + a.map(o => '<tr><td data-act="foodpick" data-k="' + o.k + '">' + esc(cap(o.x.name)) + ((o.x.alias || []).length ? '<br><span class="muted">' + esc(o.x.alias.join(', ')) + '</span>' : '') + '</td><td class="n" data-act="foodpick" data-k="' + o.k + '">' + fmtg(o.x.c100) + '</td><td class="n"><button class="x" data-act="fooddel" data-k="' + o.k + '">✕</button></td></tr>').join('') + '</table>' + (a.length ? '' : '<p class="muted">Пусто.</p>');
+  const rows = a.map(({x,k}) => {
+    const aliases = (x.alias || []).length ? '<br><span class="muted">' + esc(x.alias.join(', ')) + '</span>' : '';
+    const cells = [x.c100,x.p100,x.f100].map(value =>
+      '<td class="n">' + (value == null ? '—' : String(value).replace('.', ',')) + '</td>').join('');
+    return '<tr data-act="foodpick" data-k="' + k + '"><td>' + esc(cap(x.name)) + aliases + '</td>' + cells +
+      '<td class="n">' + (tailDuration(x.tailMinutes) || '—') + '</td>' +
+      '<td><button class="x" data-act="fooddel" data-k="' + k + '" aria-label="Удалить продукт">✕</button></td></tr>';
+  });
+  return '<table class="nutrients"><tr><th>Продукт</th><th>Углев.</th><th>Белки</th><th>Жиры</th><th>Хвост</th><th></th></tr>' +
+    rows.join('') + '</table>' + (rows.length ? '' : '<p class="muted">Пусто.</p>');
+}
+function nutrient(text, required = false) {
+  if (!text.trim() && !required) return null;
+  if (!/^\d+(?:[.,]\d+)?$/.test(text.trim())) throw Error('Укажи число от 0 до 100.');
+  const value = Number(text.trim().replace(',', '.'));
+  if (value > 100) throw Error('Укажи число от 0 до 100.');
+  return value;
+}
+function parseFoodLine(line) {
+  const fields = line.split(/[;\t]/).map(s => s.trim());
+  if (fields.length === 1) {
+    const match = line.match(/^(.+?)[\s:]+(\d+(?:[.,]\d+)?)$/);
+    if (!match) throw Error('Укажи название и углеводы.');
+    fields.splice(0,1,match[1],match[2]);
+  }
+  if (!norm(fields[0]) || fields.length > 5) throw Error('Проверь формат строки.');
+  const food = {name:fields[0].toLowerCase(), c100:nutrient(fields[1],true)};
+  if (fields.length >= 3) food.p100 = nutrient(fields[2]);
+  if (fields.length >= 4) food.f100 = nutrient(fields[3]);
+  if (fields.length === 5) food.tailMinutes = parseTailDuration(fields[4]);
+  return food;
 }
 function viewFoods() {
-  return '<div class="card"><h3>Добавить / изменить</h3><input id="fn" placeholder="Название"><input id="fc" inputmode="decimal" placeholder="Углеводов на 100 г"><input id="fa" placeholder="Другие названия через запятую (гречка, пюре)"><button class="btn" data-act="foodsave">Сохранить</button></div>' +
+  return '<div class="card"><h3>Добавить / изменить</h3><input id="fn" placeholder="Название"><label>Состав на 100 г продукта</label><div class="row"><label>Углеводы, г<input id="fc" inputmode="decimal" required></label><label>Белки, г<input id="fp" inputmode="decimal"></label><label>Жиры, г<input id="ffat" inputmode="decimal"></label></div><label>Хвост после еды, ч:мин<input id="ftail" placeholder="Например, 02:30"></label><div id="food-error" class="lo" role="alert"></div><input id="fa" placeholder="Другие названия через запятую (гречка, пюре)"><button class="btn" data-act="foodsave">Сохранить</button></div>' +
     compactPanel('foods-list', 'Список продуктов', 'Продуктов: ' + S.foods.length,
-      '<input id="ff" placeholder="Фильтр"><div class="scroll" id="flist">' + foodsList() + '</div>') +
+      '<button class="btn g" data-act="exp" data-id="foods">Продукты в Excel</button><input id="ff" placeholder="Фильтр"><div class="muted">Граммы на 100 г продукта</div><div class="scroll" id="flist">' + foodsList() + '</div>') +
     compactPanel('foods-bulk', 'Вставить список', '',
-      '<textarea id="fbulk" rows="4" placeholder="по строке: картошка;18 или картошка 18"></textarea><button class="btn g" data-act="foodbulk">Загрузить список</button>');
+      '<label for="fbulk">Название; углеводы; белки; жиры; хвост (ч:мин)</label><textarea id="fbulk" rows="4" placeholder="Продукт;18;2;0,5;02:30"></textarea><div id="bulk-error" class="lo" role="alert"></div><button class="btn g" data-act="foodbulk">Загрузить список</button>');
 }
 
 /* ===== анализ ===== */
@@ -260,7 +300,8 @@ function decodeBackup(text) {
   const meal = m => m && Number.isSafeInteger(m.id) && number(m.ts) && ZORDER.includes(m.zone) &&
     optional(m.ratio) && optional(m.given) && optional(m.givenTs) && bg(m.bg0) && bg(m.bg2) &&
     items(m.items) && Array.isArray(m.extras) && m.extras.every(event);
-  const food = f => f && typeof f.id === 'string' && typeof f.name === 'string' && number(f.c100) &&
+  const food = f => f && typeof f.id === 'string' && typeof f.name === 'string' && number(f.c100) && optional(f.p100) && optional(f.f100) &&
+    (f.tailMinutes == null || (Number.isInteger(f.tailMinutes) && f.tailMinutes > 0 && f.tailMinutes*60000 <= MAX_TAIL_DELAY)) &&
     (f.alias == null || (Array.isArray(f.alias) && f.alias.every(a => typeof a === 'string')));
   const state = DEF();
   if (!d || !Array.isArray(d.meals) || !d.meals.every(meal) ||
@@ -324,22 +365,11 @@ function render() {
 }
 
 /* ===== экспорт ===== */
-function csvOut(H, rows) { return [H].concat(rows).map(r => r.map(c => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';')).join('\r\n'); }
 function mealRow(m) {
   const T = totals(m);
   return { m, T, foods: m.items.map(i => i.name + ' ' + fmtg(i.grams) + (i.left > 0 ? '(−' + fmtg(i.left) + ')' : '') + ' г').join(', '),
     ex: m.extras.filter(e => e.kind === 'food' && e.items.length).map(e => e.items.map(i => i.name + ' ' + fmtg(i.grams) + ' г').join(', ')).join('; ') };
 }
-function exportCsv(kind) {
-  let csv;
-  if (kind === 'days') csv = csvOut(['Дата', 'Приёмов', 'Углеводы, г', 'Инсулин введено, ед', 'Доп. инсулин, ед', 'Инсулин по расчёту без записи, ед', 'Средний сахар'], allDays().slice().reverse().map(k => { const d = dayData(k); return [k.split('-').reverse().join('.'), d.n, fmtc(d.carbs), unitsText(d.insRec + d.exIns), unitsText(d.exIns), fmtc(d.insPlanOnly), fmtc(d.avgBg)]; }));
-  else csv = csvOut(['Дата', 'Время', 'Период', 'Продукты', 'Углеводы съедено, г', 'Углеводы по плану, г', 'г на 1 ед', 'Доза расчётная, ед', 'Доза по съеденному, ед', 'Введено, ед', 'Время укола', 'Доп. еда', 'Доп. углеводы, г', 'Доп. инсулин, ед', 'Сахар при приёме', 'Сахар через N ч', 'Изменение'],
-    S.meals.slice().sort((a, b) => a.ts - b.ts).map(m => { const r = mealRow(m), T = r.T; return [dstr(m.ts), tstr(m.ts), ZN[m.zone], r.foods, fmtc(T.eat), fmtc(T.plan), ratioOf(m), fmtc(T.dosePlan), fmtc(T.doseEat), (m.given == null ? '' : unitsText(m.given)), m.givenTs ? tstr(m.givenTs) : '', r.ex, fmtc(T.exC), unitsText(T.exI), fmtc(m.bg0 && m.bg0.v), fmtc(m.bg2 && m.bg2.v), (m.bg0 && m.bg2 && m.bg0.v != null && m.bg2.v != null) ? fmtc(m.bg2.v - m.bg0.v) : '']; }));
-  const d = new Date(), name = 'diabet_' + kind + '_' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.csv';
-  if (window.Android && Android.saveFile) Android.saveFile(name, csv);
-  else { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
-}
-
 /* ===== события ===== */
 const numv = s => { const v = String(s).trim().replace(',', '.'); return /^\d+(?:\.\d+)?$/.test(v) ? Number(v) : null; };
 async function pastSave() {
@@ -396,25 +426,54 @@ document.addEventListener('click', async e => {
   else if (a === 'graphevent') { graphFocus = id; dayGraph = true; render(); $('#view').scrollTop = 0; }
   else if (a === 'dayview') { graphFocus = null; dayGraph = id === 'graph'; render(); }
   else if (a === 'dayshift') { const d = new Date((S.day || dkey(Date.now())) + 'T12:00:00'); d.setDate(d.getDate() + (+id)); S.day = dkey(d.getTime()); save(); render(); }
-  else if (a === 'foodsave') {
-    const n = $('#fn').value.trim(), c = numv($('#fc').value);
-    if (!n || c == null) return;
-    const al = $('#fa').value.split(',').map(x => x.trim()).filter(Boolean), nn = norm(n);
-    const f = S.foods.find(x => norm(x.name) === nn);
-    if (f) { f.c100 = c; f.alias = al; } else S.foods.push({ id: slug(n), name: n.toLowerCase(), c100: c, alias: al });
-    S.foods.sort((x, y) => x.name.localeCompare(y.name, 'ru')); save(); render();
+  else if (a === 'foodsave' || a === 'foodbulk') {
+    const bulk = a === 'foodbulk';
+    let lineNumber = 0;
+    const changes = [];
+    try {
+      if (bulk) {
+        for (const line of $('#fbulk').value.split(/\r?\n/)) {
+          lineNumber++;
+          if (line.trim()) changes.push(parseFoodLine(line.trim()));
+        }
+      } else {
+        const name = $('#fn').value.trim().toLowerCase();
+        if (!norm(name)) throw Error('Укажи название продукта.');
+        changes.push({name, c100:nutrient($('#fc').value,true), p100:nutrient($('#fp').value),
+          f100:nutrient($('#ffat').value), tailMinutes:parseTailDuration($('#ftail').value), alias:$('#fa').value.split(',').map(s => s.trim()).filter(Boolean)});
+      }
+    } catch (error) {
+      $(bulk ? '#bulk-error' : '#food-error').textContent = (bulk ? 'Строка ' + lineNumber + '. ' : '') + error.message;
+      return;
+    }
+    for (const change of changes) {
+      const current = S.foods.find(x => norm(x.name) === norm(change.name));
+      if (current) {
+        if (!bulk && $('#fn').dataset.selected !== norm(change.name)) {
+          for (const key of ['p100','f100','tailMinutes']) {
+            if (change[key] == null) delete change[key];
+          }
+        }
+        Object.assign(current, change);
+      }
+      else S.foods.push({id:slug(change.name),alias:[],...change});
+    }
+    S.foods.sort((x,y) => x.name.localeCompare(y.name,'ru'));
+    save(); render();
   }
-  else if (a === 'foodbulk') {
-    $('#fbulk').value.split(/\n/).forEach(line => {
-      const m = line.trim().match(/^(.*?)[\s;:\t]+(\d+(?:[.,]\d+)?)\s*$/); if (!m) return;
-      const nn = norm(m[1]); if (!nn) return; const c = numv(m[2]);
-      const f = S.foods.find(x => norm(x.name) === nn); if (f) f.c100 = c; else S.foods.push({ id: slug(m[1]), name: m[1].trim().toLowerCase(), c100: c, alias: [] });
-    });
-    S.foods.sort((x, y) => x.name.localeCompare(y.name, 'ru')); save(); render();
+  else if (a === 'foodpick') {
+    const f = S.foods[+k];
+    $('#fn').value = f.name;
+    $('#fn').dataset.selected = norm(f.name);
+    $('#ftail').value = tailDuration(f.tailMinutes);
+    for (const [selector,value] of [['#fc',f.c100],['#fp',f.p100],['#ffat',f.f100]]) {
+      $(selector).value = value == null ? '' : String(value).replace('.', ',');
+    }
+    $('#fa').value = (f.alias || []).join(', ');
+    $('#view').scrollTop = 0;
   }
-  else if (a === 'foodpick') { const f = S.foods[+k]; $('#fn').value = f.name; $('#fc').value = String(f.c100).replace('.', ','); $('#fa').value = (f.alias || []).join(', '); }
   else if (a === 'fooddel') { S.foods.splice(+k, 1); save(); $('#flist').innerHTML = foodsList(); $('[data-panel=foods-list] .panel-total').textContent = 'Продуктов: ' + S.foods.length; }
-  else if (a === 'exp') exportCsv(id);
+  else if (a === 'exp') exportExcel(id);
   else if (a === 'chkupd') checkUpdate(true);
   else if (a === 'doupd') { updateNow(); }
   else if (a === 'updnow') updateNow();

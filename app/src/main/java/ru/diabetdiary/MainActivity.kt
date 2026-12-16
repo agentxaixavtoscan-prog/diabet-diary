@@ -517,21 +517,27 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun saveFile(name: String, content: String) {
-            try {
+        fun saveExcel(name: String, content: String): Boolean {
+            if (!name.matches(Regex("""diabet_(meals|days|foods)_\d{4}-\d{2}-\d{2}\.xlsx"""))) return false
+            var pending: Uri? = null
+            return try {
+                val bytes = android.util.Base64.decode(content, android.util.Base64.DEFAULT)
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
-                    put(MediaStore.Downloads.MIME_TYPE, "text/csv")
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
                     put(MediaStore.Downloads.RELATIVE_PATH, "Download")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("не удалось создать файл")
-                contentResolver.openOutputStream(uri)!!.use {
-                    it.write(("\uFEFF" + content).toByteArray(Charsets.UTF_8))
-                }
-                toast("Сохранено в папку Загрузки: $name")
+                    ?: return false
+                pending = uri
+                checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) }
+                val published = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                check(contentResolver.update(uri, published, null, null) == 1)
+                true
             } catch (e: Exception) {
-                toast("Ошибка сохранения: $e")
+                pending?.let { uri -> runCatching { contentResolver.delete(uri, null, null) } }
+                false
             }
         }
     }

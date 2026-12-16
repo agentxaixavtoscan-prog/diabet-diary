@@ -51,7 +51,11 @@ function openTailEditor(button) {
   if (!dialog || dialog.open) return;
   const form = $('#tail-form');
   $('#tail-name').textContent = cap(item.name);
-  $('#tail-at').value = tail ? dtLocal(tail.at) : '';
+  const meal = S.meals.find(m => String(m.id) === data.tailMeal);
+  const event = data.tailEvent && meal.extras.find(e => String(e.id) === data.tailEvent);
+  const food = S.foods.find(f => norm(f.name) === norm(item.name));
+  const suggested = food?.tailMinutes ? (event || meal).ts + food.tailMinutes*60000 : null;
+  $('#tail-at').value = tail ? dtLocal(tail.at) : suggested ? dtLocal(suggested) : '';
   $('#tail-at').max = dtLocal(Date.now() + MAX_TAIL_DELAY);
   $('#tail-units').value = tail ? String(tail.units) : '';
   $('#tail-remove').hidden = !tail;

@@ -62,7 +62,6 @@ const r1 = x => Math.round((x + 1e-9) * 10) / 10;
 const fmt = x => (x == null || isNaN(x)) ? '—' : r1(x).toFixed(1).replace('.', ',');
 const fmtg = x => (x == null || isNaN(x)) ? '—' : String(r1(x)).replace('.', ',');
 const unitsText = n => n == null ? '—' : String(Math.round(n * 1000) / 1000).replace('.', ',');
-const fmtc = x => (x == null || isNaN(x)) ? '' : r1(x).toFixed(1).replace('.', ',');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const pad = n => String(n).padStart(2, '0');
 const dstr = ts => { const d = new Date(ts); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear(); };
