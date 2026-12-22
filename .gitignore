@@ -3,3 +3,6 @@ build/
 local.properties
 *.iml
 .idea/
+
+# Vosk model downloaded by scripts/prepare-vosk.sh
+/app/src/main/assets/vosk-ru/

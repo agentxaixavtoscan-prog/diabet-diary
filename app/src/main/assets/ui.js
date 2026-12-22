@@ -364,6 +364,7 @@ function viewSet() {
   h += '<div class="card"><h3>Инсулин: граммов углеводов на 1 ед</h3><div class="row"><div>' + f('ratio.morning', 'Утро', s.ratio.morning) + '</div><div>' + f('ratio.day', 'День', s.ratio.day) + '</div></div><div class="row"><div>' + f('ratio.evening', 'Вечер', s.ratio.evening) + '</div><div>' + f('ratio.night', 'Ночь', s.ratio.night) + '</div></div></div>';
   h += '<div class="card"><h3>Части суток (час начала)</h3><div class="row"><div>' + f('zones.m', 'Утро с', s.zones.m) + '</div><div>' + f('zones.d', 'День с', s.zones.d) + '</div><div>' + f('zones.e', 'Вечер с', s.zones.e) + '</div></div><div class="muted">Ночь — от конца вечера до начала утра.</div></div>';
   h += '<div class="card"><h3>Целевой сахар, ммоль/л</h3><div class="row"><div>' + f('low', 'От', s.low) + '</div><div>' + f('high', 'До', s.high) + '</div></div>' + f('delay', 'Проверка после основного укола, минут', s.delay) + f('dictSilence', 'Диктовка: ждать после последнего слова, сек', s.dictSilence) + '</div>';
+  h += '<div class="card"><h3>Голосовые команды</h3><label for="voice-engine">Движок распознавания русского языка</label><select id="voice-engine" data-set="voiceEngine"><option value="auto"' + (s.voiceEngine !== 'vosk' ? ' selected' : '') + '>Авто (Android с локальным резервом)</option><option value="vosk"' + (s.voiceEngine === 'vosk' ? ' selected' : '') + '>Vosk (полностью офлайн)</option></select><p class="muted">Варианты распознавания и числа требуют проверки; Vosk не передаёт голос в интернет.</p></div>';
   h += '<div class="card"><h3>Анализ</h3><div class="row"><div>' + f('anDays', 'За сколько дней', s.anDays) + '</div><div>' + f('anMin', 'Минимум приёмов', s.anMin) + '</div></div></div>';
   h += '<div class="card"><h3>Резервная копия дневника</h3><p>История хранится на этом телефоне. Копия содержит записи, продукты, настройки и ключ Nightscout.</p><button class="btn" data-act="backup">Сохранить копию</button><button class="btn g" data-act="restore">Восстановить из файла</button></div>';
   h += '<div class="card"><h3>Версия</h3><div>Установлена: <b>' + esc(appVer()) + '</b></div><button class="btn" data-act="updnow">⟳ Обновить сейчас</button><div class="muted" style="margin-top:6px">' + esc(UPDMSG) + '</div></div>';
@@ -548,6 +549,7 @@ document.addEventListener('change', e => {
   if (e.target.id === 'dayin') { if (e.target.value) { S.day = e.target.value; save(); render(); } return; }
   const k = e.target.dataset.set; if (!k) return;
   const v = e.target.value.trim();
+  if (k === 'voiceEngine') { S.settings.voiceEngine = v === 'vosk' ? 'vosk' : 'auto'; save(); return; }
   if (k === 'url' || k === 'token' || k === 'secret') {
     if (v !== S.settings[k] && nativeAlertStatus('glucose').enabled === true) {
       setGlucoseMonitoring(false);

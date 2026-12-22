@@ -17,8 +17,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+      - name: Prepare pinned Russian offline model
+        run: bash scripts/prepare-vosk.sh
+      - name: Voice regression tests
+        run: node voice-smoke.cjs
+      - name: Reserve version above private test build 17
+        run: echo "BUILD_CODE=$((GITHUB_RUN_NUMBER+1))" >> "$GITHUB_ENV"
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon -PversionCode=${{ github.run_number }}
+        run: gradle assembleDebug --no-daemon -PversionCode="$BUILD_CODE"
       - uses: actions/upload-artifact@v4
         with:
           name: diabetdiary-apk
@@ -26,6 +32,6 @@ jobs:
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: Дневник диабетика, сборка ${{ github.run_number }}
+          tag_name: build-${{ env.BUILD_CODE }}
+          name: Дневник диабетика, сборка ${{ env.BUILD_CODE }}
           files: app/build/outputs/apk/debug/app-debug.apk

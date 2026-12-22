@@ -1,0 +1,5 @@
+Vosk speech recognition by Alpha Cephei, https://alphacephei.com/vosk/
+Russian model vosk-model-small-ru-0.22, https://alphacephei.com/vosk/models
+Library and model are licensed under Apache License 2.0.
+The model is downloaded unchanged, with a separate version marker for local unpacking.
+JNA is licensed under Apache License 2.0 or LGPL 2.1 or later.

@@ -13,6 +13,8 @@ import android.provider.Settings
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -25,6 +27,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -36,6 +39,43 @@ class MainActivity : Activity() {
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private val voiceHandler = Handler(Looper.getMainLooper())
+    private var utteranceSeq = 0L
+    private var activeUtterance: String? = null
+    private var speechDeadline: Runnable? = null
+    private var ttsDeadline: Runnable? = null
+    private var preferOfflineNext = false
+    private var preferVoskNext = false
+    private var selectedVoiceEngine = "auto"
+    private val localVoice by lazy { OfflineVoice(this) }
+
+    private fun cancelSpeech() {
+        localVoice.cancel()
+        speechDeadline?.let(voiceHandler::removeCallbacks)
+        speechDeadline = null
+        val old = recognizer
+        recognizer = null
+        runCatching { old?.cancel() }
+        runCatching { old?.destroy() }
+    }
+
+    private fun finishUtterance(id: String?, failed: Boolean = false) {
+        runOnUiThread {
+            if (id == null || activeUtterance != id) return@runOnUiThread
+            activeUtterance = null
+            ttsDeadline?.let(voiceHandler::removeCallbacks)
+            ttsDeadline = null
+            if (failed) toast("Русская озвучка недоступна. Ответ остаётся на экране.")
+            js("window.onTtsDone && window.onTtsDone()")
+        }
+    }
+
+    private fun cancelUtterance() {
+        activeUtterance = null
+        ttsDeadline?.let(voiceHandler::removeCallbacks)
+        ttsDeadline = null
+        runCatching { tts?.stop() }
+    }
     private var pendingListen = false
     private val downloads by lazy { getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager }
     private val updatePrefs by lazy { getSharedPreferences("updates", MODE_PRIVATE) }
@@ -116,19 +156,23 @@ class MainActivity : Activity() {
 
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.language = Locale("ru", "RU")
+                val languageResult = tts?.setLanguage(Locale.forLanguageTag("ru-RU")) ?: TextToSpeech.ERROR
+                ttsReady = languageResult >= TextToSpeech.LANG_AVAILABLE
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
-                        js("window.onTtsDone && window.onTtsDone()")
+                        finishUtterance(utteranceId)
                     }
 
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
-                        js("window.onTtsDone && window.onTtsDone()")
+                        finishUtterance(utteranceId, true)
+                    }
+
+                    override fun onError(utteranceId: String?, errorCode: Int) {
+                        finishUtterance(utteranceId, true)
                     }
                 })
-                ttsReady = true
             }
         }
 
@@ -151,6 +195,10 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         foreground = false
+        if (recognizer != null || localVoice.isActive()) {
+            cancelSpeech()
+            speechError("Голосовой ввод остановлен: дневник не на экране.")
+        }
         super.onPause()
     }
 
@@ -191,7 +239,9 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         unregisterReceiver(dlReceiver)
-        recognizer?.destroy()
+        cancelSpeech()
+        localVoice.close()
+        cancelUtterance()
         tts?.shutdown()
         super.onDestroy()
     }
@@ -205,65 +255,167 @@ class MainActivity : Activity() {
     }
 
     private fun startSpeech() {
+        if (!foreground) {
+            speechError("Открой дневник и нажми микрофон ещё раз.")
+            return
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             pendingListen = true
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            js("window.onSpeechError && window.onSpeechError('Нет сервиса распознавания речи (нужно приложение Google)')")
+        val offlineAvailable = Build.VERSION.SDK_INT >= 31 &&
+            runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(this) }.getOrDefault(false)
+        val standardAvailable = runCatching { SpeechRecognizer.isRecognitionAvailable(this) }.getOrDefault(false)
+        if (selectedVoiceEngine == "vosk" || preferVoskNext || (!standardAvailable && !offlineAvailable)) {
+            preferVoskNext = false
+            startLocalSpeech()
             return
         }
-        recognizer?.destroy()
-        val r = SpeechRecognizer.createSpeechRecognizer(this)
+        val offline = offlineAvailable && (preferOfflineNext || !standardAvailable)
+        preferOfflineNext = false
+        cancelSpeech()
+        val r = try {
+            if (offline && Build.VERSION.SDK_INT >= 31)
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this)
+        } catch (_: Exception) {
+            startLocalSpeech()
+            return
+        }
         recognizer = r
+        var heard = false
+        fun current() = recognizer === r
+        fun fail(error: Int) {
+            if (!current()) return
+            cancelSpeech()
+            // Never re-submit captured words. A different engine is tried only on
+            // the next explicit listening attempt, or automatically before speech.
+            val canFallback = !offline && offlineAvailable && error in listOf(
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+            if (canFallback && !heard) {
+                preferOfflineNext = true
+                startSpeech()
+                return
+            }
+            if (canFallback) preferOfflineNext = true
+            val serviceFailure = error in listOf(
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+                SpeechRecognizer.ERROR_SERVER, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED)
+            if (serviceFailure && !canFallback) {
+                if (!heard) { startLocalSpeech(); return }
+                preferVoskNext = true
+            }
+            val msg = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
+                    "Не расслышал. Нажми микрофон ещё раз."
+                SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                    if (canFallback) "Нет связи. Повтори команду: попробую локальное распознавание."
+                    else "Нет сети для распознавания речи."
+                SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ->
+                    "Русское распознавание недоступно. Проверь загрузку русского языка в настройках голосового ввода Android."
+                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет доступа к микрофону."
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Микрофон занят. Нажми ещё раз."
+                else -> "Ошибка распознавания ($error). Повтори команду."
+            }
+            speechError(msg)
+        }
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
+                if (!current()) return
+                speechDeadline?.let(voiceHandler::removeCallbacks)
+                speechDeadline = Runnable {
+                    if (current()) {
+                        cancelSpeech()
+                        speechError("Не получен итог распознавания. Повтори команду.")
+                    }
+                }.also { voiceHandler.postDelayed(it, 60000L) }
                 js("window.onSpeechState && window.onSpeechState('listening')")
             }
-
-            override fun onBeginningOfSpeech() {}
+            override fun onBeginningOfSpeech() { if (current()) heard = true }
             override fun onRmsChanged(rmsdB: Float) {}
             override fun onBufferReceived(buffer: ByteArray?) {}
             override fun onEndOfSpeech() {
-                js("window.onSpeechState && window.onSpeechState('idle')")
+                if (!current()) return
+                js("window.onSpeechState && window.onSpeechState('processing')")
+                speechDeadline?.let(voiceHandler::removeCallbacks)
+                speechDeadline = Runnable {
+                    if (current()) {
+                        cancelSpeech()
+                        speechError("Распознавание не вернуло текст. Повтори команду.")
+                    }
+                }.also { voiceHandler.postDelayed(it, 12000L) }
             }
-
-            override fun onError(error: Int) {
-                js("window.onSpeechState && window.onSpeechState('idle')")
-                val msg = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
-                        "Не расслышал. Нажми микрофон ещё раз."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "Нет сети для распознавания речи."
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                        "Нет доступа к микрофону."
-                    else -> "Ошибка распознавания ($error)."
-                }
-                js("window.onSpeechError && window.onSpeechError(" + JSONObject.quote(msg) + ")")
-            }
-
+            override fun onError(error: Int) { fail(error) }
             override fun onResults(results: Bundle?) {
-                val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                js("window.onSpeech && window.onSpeech(" + JSONObject.quote(t) + ", true)")
+                if (!current()) return
+                val choices = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.map(String::trim)?.filter(String::isNotBlank)?.distinct()?.take(5).orEmpty()
+                cancelSpeech()
+                deliverVoiceResult(choices)
             }
-
             override fun onPartialResults(partialResults: Bundle?) {
-                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
-                if (t.isNotEmpty()) {
+                if (!current()) return
+                val t = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (t.isNotBlank()) {
+                    heard = true
                     js("window.onSpeech && window.onSpeech(" + JSONObject.quote(t) + ", false)")
                 }
             }
-
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-        r.startListening(intent)
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        if (offline) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Only generic vocabulary; never diary contents, patient details or values.
+            intent.putStringArrayListExtra(RecognizerIntent.EXTRA_BIASING_STRINGS, arrayListOf(
+                "приём пищи", "граммов", "углеводы", "инсулин", "подколола", "подколол",
+                "единицы", "сахар", "ночь", "полтора", "запиши", "покажи историю",
+                "гречка", "овсянка", "картофельное пюре"))
+        }
+        speechDeadline = Runnable {
+            if (current()) {
+                cancelSpeech()
+                startLocalSpeech()
+            }
+        }.also { voiceHandler.postDelayed(it, 8000L) }
+        try { r.startListening(intent) }
+        catch (_: Exception) {
+            cancelSpeech()
+            startLocalSpeech()
+        }
+    }
+
+    private fun startLocalSpeech() {
+        cancelSpeech()
+        if (!foreground) return
+        localVoice.start(object : OfflineVoice.Listener {
+            override fun status(state: String) {
+                js("window.onSpeechState && window.onSpeechState(" + JSONObject.quote(state) + ")")
+            }
+            override fun partial(text: String) {
+                js("window.onSpeech && window.onSpeech(" + JSONObject.quote(text) + ", false)")
+            }
+            override fun result(choices: List<String>) { deliverVoiceResult(choices) }
+            override fun error(message: String) { speechError(message) }
+        })
+    }
+
+    private fun deliverVoiceResult(choices: List<String>) {
+        val t = choices.firstOrNull().orEmpty()
+        if (t.isBlank()) { speechError("Не расслышал. Нажми микрофон ещё раз."); return }
+        js("window.onSpeech && window.onSpeech(" + JSONObject.quote(t) + ", true, " + JSONArray(choices).toString() + ")")
+    }
+
+    private fun speechError(message: String) {
+        js("window.onSpeechError && window.onSpeechError(" + JSONObject.quote(message) + ")")
     }
 
     override fun onRequestPermissionsResult(
@@ -360,31 +512,42 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun startListening() {
+        fun startListening(engine: String) {
             runOnUiThread {
-                tts?.stop()
+                selectedVoiceEngine = if (engine == "vosk") "vosk" else "auto"
+                cancelUtterance()
                 startSpeech()
             }
         }
 
         @JavascriptInterface
         fun stopListening() {
-            runOnUiThread { recognizer?.stopListening() }
+            runOnUiThread {
+                if (localVoice.isActive()) localVoice.stop() else recognizer?.stopListening()
+            }
         }
 
         @JavascriptInterface
         fun cancelListening() {
-            runOnUiThread { recognizer?.cancel() }
+            runOnUiThread { pendingListen = false; cancelSpeech() }
         }
 
         @JavascriptInterface
         fun speak(text: String) {
             runOnUiThread {
-                if (ttsReady) {
-                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "u")
-                } else {
-                    js("window.onTtsDone && window.onTtsDone()")
-                }
+                cancelUtterance()
+                val id = "u" + (++utteranceSeq)
+                activeUtterance = id
+                val result = if (ttsReady) runCatching {
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) ?: TextToSpeech.ERROR
+                }.getOrDefault(TextToSpeech.ERROR) else TextToSpeech.ERROR
+                if (result == TextToSpeech.ERROR) finishUtterance(id, true)
+                else ttsDeadline = Runnable {
+                    if (activeUtterance == id) {
+                        runCatching { tts?.stop() }
+                        finishUtterance(id, true)
+                    }
+                }.also { voiceHandler.postDelayed(it, 45000L) }
             }
         }
 
