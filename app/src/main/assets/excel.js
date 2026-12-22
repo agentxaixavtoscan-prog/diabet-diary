@@ -164,7 +164,18 @@ function exportExcel(kind) {
     if (window.Android) {
       const chunks = [];
       for (let i=0; i<bytes.length; i+=16384) chunks.push(String.fromCharCode(...bytes.subarray(i,i+16384)));
-      if (!Android.saveExcel(name,btoa(chunks.join('')))) throw Error('save');
+      const result = Android.saveExcel(name,btoa(chunks.join('')));
+      if (result !== 'ok' && result !== true) {
+        const messages = {
+          invalid_name:'Android не принял имя файла Excel. Обнови приложение.',
+          invalid_file:'Не удалось сформировать файл Excel. Повтори выгрузку.',
+          no_space:'Android сообщил, что для записи файла недостаточно места.',
+          storage_denied:'Android не разрешил записать файл в Загрузки.',
+          storage_error:'Не удалось записать Excel в папку Загрузки. Повтори выгрузку.'
+        };
+        say(messages[result] || 'Не удалось сохранить файл Excel. Повтори выгрузку.');
+        return;
+      }
       say('Excel · '+report.title+'. Файл сохранён в Загрузки.',false,'Хорошо.');
     } else {
       const link = document.createElement('a');
@@ -174,6 +185,6 @@ function exportExcel(kind) {
       setTimeout(() => URL.revokeObjectURL(link.href),30000);
     }
   } catch (error) {
-    say('Не удалось сохранить Excel. Проверь свободное место и повтори.');
+    say('Не удалось сформировать или сохранить Excel. Повтори выгрузку.');
   }
 }

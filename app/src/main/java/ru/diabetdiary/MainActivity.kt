@@ -680,27 +680,38 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun saveExcel(name: String, content: String): Boolean {
-            if (!name.matches(Regex("""diabet_(meals|days|foods)_\d{4}-\d{2}-\d{2}\.xlsx"""))) return false
+        fun saveExcel(name: String, content: String): String {
+            // Keep this allowlist synchronized with the four JS export kinds.
+            if (!name.matches(Regex("""diabet_(meals|days|foods|history)_\d{4}-\d{2}-\d{2}\.xlsx"""))) return "invalid_name"
+            val bytes = try {
+                android.util.Base64.decode(content, android.util.Base64.DEFAULT)
+            } catch (_: IllegalArgumentException) { return "invalid_file" }
+            if (bytes.size < 22 || bytes[0] != 0x50.toByte() || bytes[1] != 0x4b.toByte() ||
+                bytes[2] != 0x03.toByte() || bytes[3] != 0x04.toByte()) return "invalid_file"
             var pending: Uri? = null
             return try {
-                val bytes = android.util.Base64.decode(content, android.util.Base64.DEFAULT)
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.MIME_TYPE, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-                    put(MediaStore.Downloads.RELATIVE_PATH, "Download")
+                    put(MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return false
+                    ?: return "storage_error"
                 pending = uri
-                checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(bytes) }
+                checkNotNull(contentResolver.openOutputStream(uri, "w")).use { it.write(bytes) }
                 val published = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
                 check(contentResolver.update(uri, published, null, null) == 1)
-                true
+                "ok"
             } catch (e: Exception) {
                 pending?.let { uri -> runCatching { contentResolver.delete(uri, null, null) } }
-                false
+                when {
+                    generateSequence<Throwable>(e) { it.cause }.take(8).any {
+                        it is android.system.ErrnoException && it.errno == android.system.OsConstants.ENOSPC
+                    } -> "no_space"
+                    e is SecurityException -> "storage_denied"
+                    else -> "storage_error"
+                }
             }
         }
     }

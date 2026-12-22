@@ -4,7 +4,16 @@ const assets=path.join(__dirname,'app','src','main','assets');
 const read=n=>fs.readFileSync(path.join(assets,n),'utf8');
 const ui=read('ui.js'),start=ui.indexOf('function mealRow('),end=ui.indexOf('/* ===== события ===== */',start);
 assert(start>=0&&end>start);
-const saved=[];const Android={saveExcel:(name,b64)=>{saved.push({name,bytes:Buffer.from(b64,'base64')});return true;}};
+// Check the real Kotlin bridge filename contract, not an unconstrained mock.
+// Build 21 rejected the history file here although its XLSX was fine.
+const bridgeSource=fs.readFileSync(path.join(__dirname,'app','src','main','java','ru','diabetdiary','MainActivity.kt'),'utf8');
+const bridgePattern=bridgeSource.match(/name\.matches\(Regex\("""([^"]+)"""\)\)/);
+assert(bridgePattern,'Native saveExcel filename allowlist missing');
+const bridgeName=new RegExp('^(?:'+bridgePattern[1]+')$');
+const saved=[];const Android={saveExcel:(name,b64)=>{
+  assert(bridgeName.test(name),'Android bridge rejects '+name);
+  saved.push({name,bytes:Buffer.from(b64,'base64')});return 'ok';
+}};
 const ctx=vm.createContext({window:{Android},Android,localStorage:{getItem:()=>null},document:{querySelector:()=>({})},render:()=>{},TextEncoder,btoa:s=>Buffer.from(s,'binary').toString('base64'),clearTimeout:()=>{},setTimeout:()=>0,console});
 vm.runInContext(read('core.js')+'\n'+ui.slice(start,end)+'\n'+read('excel.js'),ctx);
 vm.runInContext("S.meals=[{ts:new Date(2026,11,22,10,35).getTime(),zone:'day',ratio:10,items:[{name:'Овсяная каша & чай <test>',grams:80,left:10,c100:15}],extras:[{kind:'food',items:[{name:'яблоко',grams:50,c100:10}]},{kind:'insulin',units:0.5}],given:1.25,givenTs:new Date(2026,11,22,10,33).getTime(),bg0:{v:9.9},injectionBg:{v:6.2,ts:new Date(2026,11,22,10,31).getTime(),at:new Date(2026,11,22,10,33).getTime()},bg2:{v:7.1}},{ts:new Date(2026,11,22,9,5).getTime(),zone:'morning',ratio:null,items:[],extras:[{kind:'insulin',units:0.5,ts:new Date(2026,11,22,9,5).getTime(),injectionBg:{v:5.5,at:new Date(2026,11,22,9,5).getTime(),ts:new Date(2026,11,22,9,5).getTime()}}],injectionOnly:true,given:null}]; exportExcel('meals'); S.meals=[];exportExcel('meals');",ctx);
@@ -52,3 +61,23 @@ assert.equal(saved.length,6);for(const r of saved.slice(2))assert.match(r.name,/
 assert.match(unzip(saved[5].bytes)['xl/worksheets/sheet1.xml'],/autoFilter ref="A1:R1"/);
 if (process.env.HISTORY_TEST_XLSX) fs.writeFileSync(process.env.HISTORY_TEST_XLSX,saved[2].bytes);
 console.log('History export passed: event chronology across midnight, measured/legacy glucose, sums, blank unknown time, full unfiltered history, voice commands and empty diary.');
+
+for(const kind of ['meals','days','foods','history']) {
+  vm.runInContext('exportExcel('+JSON.stringify(kind)+')',ctx);
+  assert.match(saved.at(-1).name,new RegExp('^diabet_'+kind+'_'));
+  assert(unzip(saved.at(-1).bytes)['xl/worksheets/sheet1.xml']);
+}
+for(const bad of ['../diabet_history_2026-12-22.xlsx','diabet_history_2026-12-22.xls','diabet_unknown_2026-12-22.xlsx','diabet_history_2026-12-22.xlsx.exe'])assert(!bridgeName.test(bad));
+const messages=[];
+ctx.captureMessage=s=>messages.push(s);
+vm.runInContext("say=(s)=>captureMessage(s)",ctx);
+for(const [status,expected] of [
+ ['invalid_name',/имя файла/],['invalid_file',/сформировать/],['storage_error',/папку Загрузки/],
+ ['storage_denied',/не разрешил/],['no_space',/недостаточно места/],[false,/Не удалось сохранить/],['ok',/Файл сохранён/],[true,/Файл сохранён/]
+]){
+ Android.saveExcel=()=>status;
+ vm.runInContext("exportExcel('history')",ctx);
+ assert.match(messages.at(-1),expected);
+ if(status!=='no_space')assert.doesNotMatch(messages.at(-1),/места/);
+}
+console.log('Actual Android filename contract validated for all four exports and error statuses are distinct.');
