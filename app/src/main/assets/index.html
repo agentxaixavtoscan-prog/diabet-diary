@@ -148,6 +148,19 @@ main { width:100%; max-width:860px; margin:0 auto }
 }
 #undo-entry { display:block; max-width:100%; min-height:36px; border:0; border-radius:9px; padding:6px 12px; margin-bottom:4px; background:#e4efed; color:#105c66; font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 #undo-entry:disabled { display:none }
+#voice-review { border:1px solid #d6e2df; border-radius:16px; padding:16px; width:min(calc(100vw - 24px), 420px); max-width:none; max-height:85vh; overflow:auto; box-sizing:border-box; color:#173f45; background:#fff }
+#voice-review::backdrop { background:#173f4577 }
+#voice-review h2 { font-size:20px; margin:0 0 6px }
+#voice-review p { margin:6px 0 12px; font-size:14px; color:#52666b }
+.voice-entry { display:grid; gap:6px; margin-bottom:12px; min-width:0 }
+.voice-entry input { width:100%; box-sizing:border-box; min-width:0; font-size:17px; min-height:46px; border:1px solid #a7c7c4; border-radius:9px; padding:9px }
+.voice-hint:empty,#voice-review-error:empty { display:none }
+.voice-hint { color:#52666b; overflow-wrap:anywhere }
+.voice-options { display:flex; flex-wrap:wrap; gap:6px }
+.voice-options button { font:inherit; font-size:14px; color:#105c66; background:#e4efed; border:0; border-radius:8px; padding:8px; min-height:36px; max-width:100%; overflow-wrap:anywhere; white-space:normal }
+.voice-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.voice-actions button { min-height:44px; margin:0; border-radius:9px }
+#voice-review-error { color:#982f30; margin-bottom:8px }
 </style>
 </head>
 <body>
@@ -187,6 +200,18 @@ main { width:100%; max-width:860px; margin:0 auto }
   <button class="btn" type="submit">Сохранить</button><button class="btn g" type="button" id="tail-cancel">Отмена</button>
   <button class="btn g" type="submit" id="tail-remove" hidden>Удалить напоминание</button>
 </form></dialog>
+<dialog id="voice-review" aria-labelledby="voice-review-title">
+  <form id="voice-review-form">
+    <h2 id="voice-review-title">Распознанная команда</h2>
+    <p>Проверь текст. Если нужно, исправь его перед записью.</p>
+    <div id="voice-review-rows"></div>
+    <div id="voice-review-error" role="alert"></div>
+    <div class="voice-actions">
+      <button class="btn" type="submit" autofocus>Подтвердить</button>
+      <button class="btn g" type="button" id="voice-review-cancel">Отмена</button>
+    </div>
+  </form>
+</dialog>
 <script src="core.js"></script>
 <script src="cmd.js"></script>
 <script src="graph.js"></script>
