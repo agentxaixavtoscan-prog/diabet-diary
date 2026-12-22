@@ -203,7 +203,7 @@ const curMeal = () => S.meals.find(m => m.id === S.cur) || null;
 const targetMeal = () => (S.mode === 'meal' && curMeal()) || lastMeal();
 function mkMeal(ts) {
   const z = zoneOf(ts);
-  const m = { id: ts, ts, zone: z, ratio: S.settings.ratio[z], items: [], extras: [], given: null, givenTs: null, bg0: null, bg2: null };
+  const m = { id: ts, ts, zone: z, ratio: S.settings.ratio[z], items: [], extras: [], given: null, givenTs: null, bg0: null, injectionBg: null, bg2: null };
   while (S.meals.some(x => x.id === m.id)) m.id++;
   S.meals.push(m); return m;
 }
@@ -237,7 +237,7 @@ function dayData(key) {
   }
   rows.sort((a, b) => a.ts - b.ts);
   const bgs = [];
-  rows.filter(r => r.type === 'meal').forEach(r => { if (r.m.bg0 && r.m.bg0.v != null) bgs.push(r.m.bg0.v); if (r.m.bg2 && r.m.bg2.v != null) bgs.push(r.m.bg2.v); });
+  rows.forEach(r => { if (r.type === 'meal') { const b = primaryBg(r.m); if (b) bgs.push(b.v); if (r.m.bg2 && r.m.bg2.v != null) bgs.push(r.m.bg2.v); } else if (r.type === 'xins') { const b = extraBg(r.e); if (b) bgs.push(b.v); } });
   return { rows, carbs: r1(carbs), insRec, insPlanOnly: r1(insPlanOnly), exIns, zones, avgBg: avg(bgs), n: rows.filter(r => r.type === 'meal').length };
 }
 function allDays() { const s = new Set(); S.meals.forEach(m => { if (!m.injectionOnly) s.add(dkey(m.ts)); m.extras.forEach(e => s.add(dkey(e.ts))); }); return Array.from(s).sort().reverse(); }
@@ -251,7 +251,7 @@ function analyze(zone) {
   const eff = m => { const T = totals(m); const dose = m.given != null ? m.given : T.dosePlan; return dose > 0 ? T.eat / dose : null; };
   const okEff = ms.filter(m => m.bg2.v >= st.low && m.bg2.v <= st.high).map(eff).filter(x => x != null).sort((a, b) => a - b);
   const med = okEff.length >= 3 ? okEff[Math.floor(okEff.length / 2)] : null;
-  const deltas = ms.filter(m => m.bg0 && m.bg0.v != null).map(m => m.bg2.v - m.bg0.v);
+  const deltas = ms.filter(m => primaryBg(m)).map(m => m.bg2.v - primaryBg(m).v);
   const res = { zone, cur, n, total: all.length, lo, hi, ok, med, avgDelta: avg(deltas), sug: null, text: '' };
   if (!(cur > 0)) { res.text = 'Не задан коэффициент для этой части суток (⚙ Настройки).'; return res; }
   if (n < st.anMin) { res.text = 'Мало данных: приёмов с сахаром через 2 ч — ' + n + ' из нужных ' + st.anMin + ' (за ' + st.anDays + ' дн.). Приёмы с доп. едой/инсулином не учитываются.'; return res; }
@@ -336,20 +336,51 @@ async function fetchFollowUp(m, manual = false) {
     }
   } catch (error) { /* Retry on the next scheduled check. */ }
 }
-async function fillBg(m, live) {
-  const ts = m.ts;
+// Keep historical meal readings separate: they must never be relabelled as injection readings.
+function validInjectionBg(b, ts) {
+  return Number.isFinite(ts) && b && b.at === ts && Number.isFinite(b.v) && b.v > 0 &&
+    Number.isFinite(b.ts) && b.ts <= ts && ts - b.ts <= 15*60000 ? b : null;
+}
+function primaryBg(m) { return m.given > 0 ? validInjectionBg(m.injectionBg,m.givenTs) : null; }
+function extraBg(e) { return e.kind === 'insulin' ? validInjectionBg(e.injectionBg,e.ts) : null; }
+const injectionBgAttempts = new WeakMap();
+async function fetchInjectionBg(m, event = null, manual = false) {
+  const owner = event || m;
+  const at = event ? event.ts : m.givenTs, now = Date.now();
+  const valid = () => S.meals.includes(m) && (event ?
+    m.extras.includes(event) && event.kind === 'insulin' && event.units > 0 && event.ts === at :
+    m.given > 0 && m.givenTs === at);
+  if (!S.settings.url || !Number.isFinite(at) || at > now || !valid() || validInjectionBg(owner.injectionBg,at)) return;
+  // Do not automatically rewrite old entries. New/edited entries retry for 72 hours.
+  if (!manual && (!Object.prototype.hasOwnProperty.call(owner,'injectionBg') || now-at > 72*3600000)) return;
+  const prev = injectionBgAttempts.get(owner);
+  if (prev?.at === at && (prev.pending || (!manual && now-prev.started < 5*60000))) return;
+  const request = {at,started:now,pending:true};
+  injectionBgAttempts.set(owner,request);
+  const url = S.settings.url, token = S.settings.token, secret = S.settings.secret;
   try {
-    const e = live ? await nsLatest() : await nsAt(ts);
-    if (e && m.ts === ts && S.meals.includes(m)) { m.bg0 = e; save(); }
-  } catch (error) {}
-  await fetchFollowUp(m,true);
+    const rows = await nsGet('/api/v1/entries/sgv.json?find[date][$gte]='+(at-15*60000)+'&find[date][$lte]='+at+'&count=40');
+    const reading = Array.isArray(rows) ? rows.filter(e => Number.isFinite(e.date) && e.date <= at && e.date >= at-15*60000 &&
+      Number.isFinite(e.sgv) && e.sgv > 0).sort((a,b)=>b.date-a.date)[0] : null;
+    if (!reading || injectionBgAttempts.get(owner) !== request || !valid() || validInjectionBg(owner.injectionBg,at) ||
+        url !== S.settings.url || token !== S.settings.token || secret !== S.settings.secret) return;
+    const measured = {...conv(reading), at};
+    if (!validInjectionBg(measured,at)) return;
+    owner.injectionBg = measured;
+    save(); render();
+  } catch (error) { /* No fabricated value; retry on the next check. */ }
+  finally { request.pending = false; }
 }
 const bgTxt = b => (b && b.v != null) ? fmt(b.v) + (ARR[b.dir] ? ' ' + ARR[b.dir] : '') + ' (' + tstr(b.ts) + ')' : '—';
 function bgState(v) { const s = S.settings; return v < s.low ? 'ниже цели' : v > s.high ? 'выше цели' : 'в цели'; }
 function bgCls(v) { const s = S.settings; return v < s.low ? 'lo' : v > s.high ? 'hi' : 'ok'; }
 async function check2h() {
   if (!S.settings.url) return;
-  for (const m of S.meals) await fetchFollowUp(m);
+  for (const m of S.meals) {
+    await fetchInjectionBg(m);
+    for (const e of m.extras) if (e.kind === 'insulin') await fetchInjectionBg(m,e);
+    await fetchFollowUp(m);
+  }
 }
 
 const undoSteps = [];
@@ -375,15 +406,20 @@ function undoEntry() {
   say('Отменено · ' + step.label, false, 'Отменено.');
 }
 function recordPrimary(m, units, ts) {
-  if (m.given === units && m.givenTs === ts) return;
-  const before = {given:m.given, givenTs:m.givenTs, bg2:m.bg2};
+  if (m.given === units && m.givenTs === ts) {
+    if (units > 0 && !primaryBg(m)) { m.injectionBg = null; fetchInjectionBg(m,null,true); }
+    return;
+  }
+  const before = {given:m.given, givenTs:m.givenTs, bg2:m.bg2, injectionBg:m.injectionBg};
   const shifted = ts !== m.givenTs;
   rememberStep(units == null ? 'Удаление укола' : 'Укол ' + unitsText(units) + ' ед · ' + tstr(ts),
     () => S.meals.includes(m), () => {
       followUpAttempts.delete(m);
       m.given = before.given;
       m.givenTs = before.givenTs;
-      if (shifted) m.bg2 = before.bg2;
+      if (shifted) { m.bg2 = before.bg2; m.injectionBg = before.injectionBg; }
+      injectionBgAttempts.delete(m);
+      fetchInjectionBg(m,null,true);
       fetchFollowUp(m,true);
     });
   m.given = units;
@@ -391,15 +427,23 @@ function recordPrimary(m, units, ts) {
   if (shifted) {
     followUpAttempts.delete(m);
     m.bg2 = null;
+    m.injectionBg = null;
+    injectionBgAttempts.delete(m);
     fetchFollowUp(m,true);
   }
+  if (units > 0 && !primaryBg(m)) { m.injectionBg = null; fetchInjectionBg(m,null,true); }
 }
 function editExtraInsulin(m, event, units, ts) {
-  if (event.units === units && event.ts === ts) return;
-  const before = {units:event.units, ts:event.ts};
+  if (event.units === units && event.ts === ts) {
+    if (!extraBg(event)) { event.injectionBg = null; fetchInjectionBg(m,event,true); }
+    return;
+  }
+  const before = {units:event.units, ts:event.ts, injectionBg:event.injectionBg};
   rememberStep('Правка подколки · ' + tstr(ts), () => S.meals.includes(m) && m.extras.includes(event),
-    () => Object.assign(event,before));
+    () => { injectionBgAttempts.delete(event); Object.assign(event,before); fetchInjectionBg(m,event,true); });
+  if (event.ts !== ts) { injectionBgAttempts.delete(event); event.injectionBg = null; }
   Object.assign(event,{units,ts});
+  if (!extraBg(event)) { event.injectionBg = null; fetchInjectionBg(m,event,true); }
 }
 function rememberFoods() {
   const before = S.foods.map(f => ({...f}));

@@ -52,13 +52,7 @@ async function startMeal(t, w) {
   removeEmpty();
   const ts = w ? whenTs(w) : Date.now(), past = !!w && ts < Date.now() - 5 * 60000;
   const m = mkMeal(ts); S.cur = m.id; S.mode = 'meal'; S.extra = null; S.tab = 'meal'; save(); render();
-  $('#say').textContent = 'Приём пищи ' + tstr(ts) + '. Запрашиваю сахар…';
-  let line = (past ? 'Приём пищи за ' + dstr(ts) + ' ' + tstr(ts) : 'Приём пищи ' + tstr(ts)) + ' (' + ZN[m.zone] + (ratioOf(m) ? ', 1 ед на ' + ratioOf(m) + ' г' : ', коэффициент не задан в ⚙') + ').', err = false;
-  try { if (past) await fillBg(m, false); else { const e = await nsLatest(); if (e) { m.bg0 = e; save(); } } } catch (e) { err = true; }
-  if (m.bg0) {
-    line += ' Сахар ' + fmt(m.bg0.v) + ', ' + bgState(m.bg0.v) + '.';
-    if (!past && Date.now() - m.bg0.ts > 15 * 60000) line += ' Данные старше 15 минут.';
-  } else line += err ? ' Nightscout недоступен.' : ' Сахар не получен.';
+  const line = (past ? 'Приём пищи за ' + dstr(ts) + ' ' + tstr(ts) : 'Приём пищи ' + tstr(ts)) + ' (' + ZN[m.zone] + (ratioOf(m) ? ', 1 ед на ' + ratioOf(m) + ' г' : ', коэффициент не задан в ⚙') + ').';
   const rest = (w ? w.rest : t).replace(/.*?(?:приема? пищи|новый прием)\s*/, '');
   if (/\d/.test(rest)) return addFromText(rest, { mealId: m.id, kind: 'meal' }, line);
   say(line + ' Что ел?', true, 'Что ел?');
@@ -267,8 +261,9 @@ function insulinCmd(raw) {
   if (extra || m.injectionOnly) {
     let id = Date.now();
     while (m.extras.some(e => e.id === id)) id++;
-    const event = {id,kind:'insulin',ts,units:u};
+    const event = {id,kind:'insulin',ts,units:u,injectionBg:null};
     m.extras.push(event);
+    fetchInjectionBg(m,event,true);
     rememberStep('Подколка ' + unitsText(u) + ' ед · ' + tstr(ts),
       () => S.meals.includes(m) && m.extras.includes(event), () => {
         m.extras = m.extras.filter(e => e !== event);
@@ -309,5 +304,5 @@ function searchCmd(t) {
   if (!hits.length) return say('«' + S.q + '» не встречалось.');
   const m = hits[0], T = totals(m);
   const it = m.items.concat(...m.extras.filter(e => e.items).map(e => e.items)).find(i => norm(i.name).split(' ').some(b => words.some(a => wmatch(a, b))));
-  say('Нашёл ' + hits.length + ' раз. Последний: ' + dstr(m.ts) + ' ' + tstr(m.ts) + ', ' + (it ? fmtg(it.grams) + ' г, ' : '') + 'всего ' + fmt(T.total) + ' у, доза ' + fmt(m.given != null ? m.given : T.dosePlan) + ' ед. Сахар до ' + fmt(m.bg0 && m.bg0.v) + ', через ' + S.settings.delay / 60 + ' ч ' + fmt(m.bg2 && m.bg2.v) + '.');
+  say('Нашёл ' + hits.length + ' раз. Последний: ' + dstr(m.ts) + ' ' + tstr(m.ts) + ', ' + (it ? fmtg(it.grams) + ' г, ' : '') + 'всего ' + fmt(T.total) + ' у, доза ' + fmt(m.given != null ? m.given : T.dosePlan) + ' ед. Сахар при уколе ' + fmt(primaryBg(m)?.v) + ', через ' + S.settings.delay / 60 + ' ч ' + fmt(m.bg2 && m.bg2.v) + '.');
 }

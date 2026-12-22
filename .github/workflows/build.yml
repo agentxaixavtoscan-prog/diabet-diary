@@ -21,6 +21,8 @@ jobs:
         run: bash scripts/prepare-vosk.sh
       - name: Excel export regression tests
         run: node excel-smoke.cjs
+      - name: Injection glucose regression tests
+        run: node injection-bg-smoke.cjs
       - name: Voice regression tests
         run: node voice-smoke.cjs
       - name: Reserve version above private test build 17

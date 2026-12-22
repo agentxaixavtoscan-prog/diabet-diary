@@ -45,7 +45,7 @@ function setupHint() {
 
 /* ===== карточка приёма ===== */
 function extraEditor(m, e) {
-  return '<div class="ex row injection">💉 Подколка<input type="datetime-local" aria-label="Дата и время подколки" id="et-' + m.id + '-' + e.id + '" value="' + dtLocal(e.ts) + '"><input aria-label="Доза подколки в единицах" id="eu-' + m.id + '-' + e.id + '" inputmode="decimal" value="' + unitsText(e.units) + '" style="max-width:70px"><button class="btn g" style="flex:0 0 auto" data-act="saveex" data-id="' + m.id + '" data-k="' + e.id + '" aria-label="Сохранить подколку">Сохранить</button><button class="x" data-act="delex" data-id="' + m.id + '" data-k="' + e.id + '">✕</button></div>';
+  return '<div class="ex"><div class="row injection">💉 Подколка<input type="datetime-local" aria-label="Дата и время подколки" id="et-' + m.id + '-' + e.id + '" value="' + dtLocal(e.ts) + '"><input aria-label="Доза подколки в единицах" id="eu-' + m.id + '-' + e.id + '" inputmode="decimal" value="' + unitsText(e.units) + '" style="max-width:70px"><button class="btn g" style="flex:0 0 auto" data-act="saveex" data-id="' + m.id + '" data-k="' + e.id + '" aria-label="Сохранить подколку">Сохранить</button><button class="x" data-act="delex" data-id="' + m.id + '" data-k="' + e.id + '">✕</button></div><div class="muted">Сахар при подколке: ' + bgTxt(extraBg(e)) + '</div></div>';
 }
 function followUpLabel(m) {
   const due = followUpAt(m);
@@ -88,8 +88,9 @@ function mealCard(m, edit, latest = false) {
     if (e.kind === 'insulin') h += extraEditor(m, e);
   });
   if (m.extras.length) h += '<div>Всего углеводов с добавками: <b>' + fmt(T.total) + '</b> г</div>';
-  const b0 = m.bg0, b2 = m.bg2;
-  h += '<div style="margin-top:6px">Сахар при приёме: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
+  const b0 = primaryBg(m), b2 = m.bg2;
+  h += '<div style="margin-top:6px">Сахар при основном уколе: <b class="' + (b0 && b0.v != null ? bgCls(b0.v) : '') + '">' + bgTxt(b0) + '</b></div>';
+  if (m.bg0 && m.bg0.v != null) h += '<div class="muted">Старый замер при еде: ' + fmt(m.bg0.v) + '</div>';
   const due = followUpAt(m);
   if (due != null || b2) {
     const historical = b2 && (due == null || (b2.ts && Math.abs(b2.ts-due) > 20*60000));
@@ -113,7 +114,7 @@ function mealCard(m, edit, latest = false) {
 function pastForm() {
   return '<div class="card"><h3>Приём за прошлое время</h3><label>Дата и время</label><input type="datetime-local" id="pm-dt" value="' + dtLocal(Date.now() - 3600000) + '">' +
     '<label>Что ел (по строке или через запятую): картошка 100 г</label><textarea id="pm-food" rows="3"></textarea>' +
-    '<div class="row"><div><label>Введено инсулина, ед (если помнишь)</label><input id="pm-ins" inputmode="decimal"></div><div><label>Сахар при приёме (если нет в Nightscout)</label><input id="pm-bg0" inputmode="decimal"></div></div>' +
+    '<div class="row"><div><label>Введено инсулина, ед (если помнишь)</label><input id="pm-ins" inputmode="decimal"></div><div><label>Сахар при уколе (если нет в Nightscout)</label><input id="pm-bg0" inputmode="decimal"></div></div>' +
     '<label>Время основного укола (пусто — время прошлого приёма)</label><input id="pm-injection" type="datetime-local">' +
     '<label>Сахар через ' + S.settings.delay / 60 + ' ч после укола (если нет в Nightscout)</label><input id="pm-bg2" inputmode="decimal">' +
     '<div id="pm-err" class="lo"></div><button class="btn" data-act="pastsave">Сохранить приём</button></div>';
@@ -167,9 +168,9 @@ function viewDay() {
   D.rows.forEach(r => {
     if (r.type === 'meal') {
       const m = r.m;
-      h += '<tr><td>' + graphTimeLink(r) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '<br><button class="remove-meal" data-act="delmeal" data-id="' + esc(m.id) + '" aria-label="Удалить приём пищи в ' + tstr(m.ts) + '">Удалить</button></td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(m.bg0 && m.bg0.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
+      h += '<tr><td>' + graphTimeLink(r) + '</td><td>🍽 ' + esc(m.items.map(i => cap(i.name) + ' ' + fmtg(i.grams - (i.left || 0)) + ' г').join(', ')) + '<br><button class="remove-meal" data-act="delmeal" data-id="' + esc(m.id) + '" aria-label="Удалить приём пищи в ' + tstr(m.ts) + '">Удалить</button></td><td class="n">' + fmt(r.T.eat) + '</td><td class="n">' + (m.given != null ? '💉 ' + unitsText(m.given) + (m.givenTs ? '<br><span class="muted">' + tstr(m.givenTs) + '</span>' : '') : '<span class="muted">расч. ' + fmt(r.T.doseEat) + '</span>') + '</td><td class="n">' + fmt(primaryBg(m)?.v) + '→' + fmt(m.bg2 && m.bg2.v) + '</td></tr>';
     } else if (r.type === 'xfood') h += '<tr><td>' + graphTimeLink(r) + '</td><td>➕ доп. еда: ' + esc(r.e.items.map(i => cap(i.name) + ' ' + fmtg(i.grams) + ' г').join(', ')) + '</td><td class="n">' + fmt(r.c) + '</td><td></td><td></td></tr>';
-    else h += '<tr><td>' + graphTimeLink(r) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td></td></tr>';
+    else h += '<tr><td>' + graphTimeLink(r) + '</td><td>💉 доп. инсулин</td><td></td><td class="n">' + unitsText(r.e.units) + '</td><td class="n">' + fmt(extraBg(r.e)?.v) + '</td></tr>';
   });
   h += '</table></div></div>';
   const days = allDays().map(key => ({ key, data: dayData(key) }));
@@ -190,10 +191,10 @@ function prodStats(words) {
   hits.forEach(m => {
     m.items.filter(match).forEach(i => { g.push(i.grams - (i.left || 0)); c.push(itemEaten(i)); });
     { const dv = m.given != null ? m.given : totals(m).dosePlan; if (dv != null) d.push(dv); }
-    if (m.bg0 && m.bg0.v != null) b0.push(m.bg0.v); if (m.bg2 && m.bg2.v != null) b2.push(m.bg2.v);
-    if (m.bg0 && m.bg0.v != null && m.bg2 && m.bg2.v != null) dl.push(m.bg2.v - m.bg0.v);
+    const initial = primaryBg(m); if (initial) b0.push(initial.v); if (m.bg2 && m.bg2.v != null) b2.push(m.bg2.v);
+    if (initial && m.bg2 && m.bg2.v != null) dl.push(m.bg2.v - initial.v);
   });
-  return '<div class="card"><h3>Статистика: «' + esc(words.join(' ')) + '»</h3><div>Приёмов: <b>' + hits.length + '</b></div><div>Средний вес: <b>' + fmtg(avg(g)) + ' г</b>, углеводов: <b>' + fmt(avg(c)) + '</b></div><div>Средняя доза за приём: <b>' + fmt(avg(d)) + ' ед</b></div><div>Сахар до → через ' + S.settings.delay / 60 + ' ч: <b>' + fmt(avg(b0)) + ' → ' + fmt(avg(b2)) + '</b>' + (dl.length ? ' (Δ ' + (avg(dl) >= 0 ? '+' : '') + fmt(avg(dl)) + ')' : '') + '</div></div>';
+  return '<div class="card"><h3>Статистика: «' + esc(words.join(' ')) + '»</h3><div>Приёмов: <b>' + hits.length + '</b></div><div>Средний вес: <b>' + fmtg(avg(g)) + ' г</b>, углеводов: <b>' + fmt(avg(c)) + '</b></div><div>Средняя доза за приём: <b>' + fmt(avg(d)) + ' ед</b></div><div>Сахар при уколе → через ' + S.settings.delay / 60 + ' ч: <b>' + fmt(avg(b0)) + ' → ' + fmt(avg(b2)) + '</b>' + (dl.length ? ' (Δ ' + (avg(dl) >= 0 ? '+' : '') + fmt(avg(dl)) + ')' : '') + '</div></div>';
 }
 function histList() {
   const w = norm(S.q || '').split(' ').filter(Boolean);
@@ -310,9 +311,9 @@ function decodeBackup(text) {
   const bg = b => b == null || (typeof b === 'object' && optional(b.v) && optional(b.ts) &&
     (b.dir == null || typeof b.dir === 'string'));
   const event = e => e && Number.isSafeInteger(e.id) && number(e.ts) &&
-    (e.kind === 'insulin' ? number(e.units) : e.kind === 'food' && items(e.items));
+    (e.kind === 'insulin' ? number(e.units) && bg(e.injectionBg) && optional(e.injectionBg?.at) : e.kind === 'food' && items(e.items));
   const meal = m => m && Number.isSafeInteger(m.id) && number(m.ts) && ZORDER.includes(m.zone) &&
-    optional(m.ratio) && optional(m.given) && optional(m.givenTs) && bg(m.bg0) && bg(m.bg2) &&
+    optional(m.ratio) && optional(m.given) && optional(m.givenTs) && bg(m.bg0) && bg(m.bg2) && bg(m.injectionBg) && optional(m.injectionBg?.at) &&
     items(m.items) && Array.isArray(m.extras) && m.extras.every(event);
   const food = f => f && typeof f.id === 'string' && typeof f.name === 'string' && number(f.c100) && optional(f.p100) && optional(f.f100) &&
     (f.tailMinutes == null || (Number.isInteger(f.tailMinutes) && f.tailMinutes > 0 && f.tailMinutes*60000 <= MAX_TAIL_DELAY)) &&
@@ -404,10 +405,15 @@ async function pastSave() {
   if (($('#pm-ins').value.trim() || injection) && (!(ins > 0) || !Number.isFinite(givenTs) || givenTs > Date.now())) {
     err.textContent = 'Проверь дозу и время основного укола.'; return;
   }
+  const b0 = numv($('#pm-bg0').value), b2 = numv($('#pm-bg2').value);
+  if (($('#pm-bg0').value.trim() && !(b0 > 0)) || ($('#pm-bg2').value.trim() && !(b2 > 0)) ||
+      ((b0 != null || b2 != null) && !(ins > 0)) ||
+      (b2 != null && givenTs + S.settings.delay*60000 > Date.now())) {
+    err.textContent = 'Проверь сахар, дозу и время укола.'; return;
+  }
   const m = mkMeal(ts); m.items = r.items;
   if (ins != null) { m.given = ins; m.givenTs = givenTs; }
-  const b0 = numv($('#pm-bg0').value), b2 = numv($('#pm-bg2').value);
-  if (b0 != null) m.bg0 = {v:b0, ts, dir:''};
+  if (b0 != null) m.injectionBg = {v:b0, ts:givenTs, at:givenTs, dir:''};
   if (b2 != null) m.bg2 = {v:b2, ts:givenTs + S.settings.delay*60000, dir:''};
   const previous = {cur:S.cur,mode:S.mode,extra:S.extra};
   rememberStep('Прошлый приём · ' + tstr(ts), () => S.meals.includes(m), () => {
@@ -415,8 +421,8 @@ async function pastSave() {
     if (S.cur === m.id) Object.assign(S,previous);
   });
   S.cur = m.id; S.mode = null; S.extra = null; PAST = false; save(); render();
-  if (b0 == null) await fillBg(m,false);
-  else await fetchFollowUp(m,true);
+  if (b0 == null) await fetchInjectionBg(m,null,true);
+  await fetchFollowUp(m,true);
   render();
 }
 document.addEventListener('click', async e => {
@@ -430,8 +436,8 @@ document.addEventListener('click', async e => {
   else if (a === 'settime') {
     const m = S.meals.find(x => String(x.id) === id), v = $('#tm-' + id).value, ts = new Date(v).getTime();
     if (!m || isNaN(ts) || ts > Date.now()) return;
-    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone]; m.bg0 = null;
-    save(); render(); fillBg(m, false).then(render);
+    m.ts = ts; m.zone = zoneOf(ts); m.ratio = S.settings.ratio[m.zone];
+    save(); render();
   }
   else if (a === 'delitem') { const m = S.meals.find(x => String(x.id) === id); m.items.splice(+k, 1); save(); render(); }
   else if (a === 'delmeal') {
@@ -521,7 +527,8 @@ document.addEventListener('click', async e => {
   else if (a === 'saveex') {
     const m = S.meals.find(x => String(x.id) === id), ev = m && m.extras.find(x => String(x.id) === k);
     if (!ev) return;
-    const u = numv($('#eu-' + id + '-' + k).value), ts = new Date($('#et-' + id + '-' + k).value).getTime();
+    const u = numv($('#eu-' + id + '-' + k).value), entered = $('#et-' + id + '-' + k).value;
+    const ts = dtLocal(ev.ts) === entered ? ev.ts : new Date(entered).getTime();
     if (!Number.isFinite(u) || u <= 0 || Math.abs(u * 1000 - Math.round(u * 1000)) > 1e-8 || !Number.isFinite(ts) || ts > Date.now()) return say('Проверь дозу и время подколки.');
     editExtraInsulin(m,ev,u,ts);
     save(); render();

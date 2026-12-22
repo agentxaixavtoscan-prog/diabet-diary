@@ -32,6 +32,19 @@ const p=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--no-defau
   assert.equal(await evaluate("curMeal().items.length"),1);
   console.log(width+' px: actual product entry, 80 g once; alternatives, cancel, no overflow');
  }
+ // Actual save button, a delayed meal, and an independent voice correction.
+ await evaluate("S.settings.url='https://synthetic.invalid'; nsGet=async p=>{const at=Number(p.match(/\\[\\$lte\\]=(\\d+)/)?.[1]);return [{date:at-60000,sgv:6.2*18.018}]}; S.cur=mkMeal(Date.now()-3600000).id; S.mode='meal'; curMeal().items=[{name:'овсяная каша',grams:80,c100:15}]; render();");
+ await evaluate("$('#gu-'+S.cur).value='1.5'; document.querySelector('[data-act=savegiven][data-id=\"'+S.cur+'\"]').click();");
+ await wait(100);
+ assert.equal(await evaluate("primaryBg(curMeal())?.v"),6.2);
+ assert.equal(await evaluate("primaryBg(curMeal())?.at===curMeal().givenTs"),true);
+ assert.equal(await evaluate("curMeal().bg0"),null);
+ assert.equal(await evaluate("document.body.innerText.includes('Сахар при основном уколе')"),true);
+ await evaluate("handle('подколола 0,5 единицы')");
+ await wait(100);
+ assert.equal(await evaluate("extraBg(curMeal().extras[0])?.v"),6.2);
+ assert.equal(await evaluate("extraBg(curMeal().extras[0])?.at===curMeal().extras[0].ts"),true);
+ console.log('Actual main insulin save and correction: Nightscout time tied to injection, not food');
  assert.deepEqual(jsDialogs,[]);assert.deepEqual(errors,[]);
  ws.close();console.log('UI PASS, no browser dialogs / uncaught exceptions');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{p.kill();setTimeout(()=>{try{fs.rmSync(dir,{recursive:true,force:true})}catch{}},200);});

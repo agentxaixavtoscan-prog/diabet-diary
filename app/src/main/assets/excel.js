@@ -64,14 +64,15 @@ function excelReport(kind) {
     })
   };
   return {
-    title:'Приёмы', widths:[16,12,16,48,20,20,14,19,21,16,15,38,19,19,19,18,16], styles:{0:2,1:3,10:3},
-    headers:['Дата','Время','Период','Продукты','Углеводы съедено, г','Углеводы по плану, г','г на 1 ед','Доза расчётная, ед','Доза по съеденному, ед','Введено, ед','Время укола','Доп. еда','Доп. углеводы, г','Доп. инсулин, ед','Сахар при приёме','Сахар через '+S.settings.delay/60+' ч','Изменение'],
+    title:'Приёмы', widths:[16,12,16,48,20,20,14,19,21,16,15,38,19,19,19,18,16,48,24], styles:{0:2,1:3,10:3},
+    headers:['Дата','Время','Период','Продукты','Углеводы съедено, г','Углеводы по плану, г','г на 1 ед','Доза расчётная, ед','Доза по съеденному, ед','Введено, ед','Время укола','Доп. еда','Доп. углеводы, г','Доп. инсулин, ед','Сахар при основном уколе','Сахар через '+S.settings.delay/60+' ч','Изменение','Подколки: время / ед / сахар','Старый замер при еде'],
     rows:S.meals.slice().sort((a,b) => a.ts-b.ts).map(m => {
       const {T,foods,ex} = mealRow(m);
-      const before = m.bg0?.v, after = m.bg2?.v;
+      const before = primaryBg(m)?.v, after = m.bg2?.v;
+      const extra = m.extras.filter(e=>e.kind==='insulin' && Number.isFinite(e.ts)).map(e=>dstr(e.ts)+' '+tstr(e.ts)+' / '+unitsText(e.units)+' ед / '+fmt(extraBg(e)?.v)).join('; ');
       return [date(dkey(m.ts)),time(m.ts),m.injectionOnly ? 'Подколка' : ZN[m.zone],foods,
         T.eat,T.plan,ratioOf(m),T.dosePlan,T.doseEat,units(m.given),m.givenTs ? time(m.givenTs) : null,
-        ex,T.exC,units(T.exI),before,after,before != null && after != null ? r1(after-before) : null];
+        ex,T.exC,units(T.exI),before,after,before != null && after != null ? r1(after-before) : null,extra,m.bg0?.v];
     })
   };
 }
