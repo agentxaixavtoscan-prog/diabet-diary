@@ -50,6 +50,49 @@ function excelReport(kind) {
   const date = key => Date.parse(key+'T00:00:00Z')/86400000+25569;
   const time = ts => (new Date(ts).getHours()*60+new Date(ts).getMinutes())/1440;
   const units = n => n == null ? null : Math.round(n*1000)/1000;
+  if (kind === 'history') {
+    // Use the actual timestamp of each event, not the containing meal's date.
+    // An older injection without a known time keeps its date/time blank.
+    const rows = [];
+    const stamp = ts => Number.isFinite(ts) && ts > 0 ? [date(dkey(ts)),time(ts)] : [null,null];
+    const foodsText = items => items.map(i => i.name+' '+fmtg(Math.max(0,i.grams-(i.left||0)))+' г'+
+      (i.left > 0 ? ' (не съедено '+fmtg(i.left)+' г)' : '')).join(', ');
+    const push = (m, ts, type, fields = {}) => {
+      const link = m.injectionOnly ? [null,null] : stamp(m.ts);
+      const bg = fields.bg, after = fields.after;
+      rows.push({sort: Number.isFinite(ts) && ts > 0 ? ts : m.ts, row:[
+        ...stamp(ts),type,fields.foods,fields.grams,fields.carbs,fields.plan,fields.calc,units(fields.ins),
+        bg?.v,...stamp(bg?.ts),after?.v,...stamp(after?.ts),fields.legacy,...link
+      ]});
+    };
+    for (const m of S.meals) {
+      const T = totals(m);
+      if (!m.injectionOnly && (m.items.length || m.given != null || m.bg0 || m.extras.length)) {
+        push(m,m.ts,'Приём пищи',{
+          foods:foodsText(m.items),grams:m.items.length ? r1(m.items.reduce((sum,i)=>sum+Math.max(0,i.grams-(i.left||0)),0)) : null,
+          carbs:m.items.length ? T.eat : null,plan:m.items.length ? T.plan : null,calc:m.items.length ? T.doseEat : null,
+          legacy:m.bg0?.v
+        });
+      }
+      if (m.given != null) {
+        push(m,m.givenTs,'Основной укол',{ins:m.given,bg:primaryBg(m),after:m.bg2,legacy:m.injectionOnly ? m.bg0?.v : null});
+      }
+      for (const e of m.extras) {
+        if (e.kind==='food' && e.items.length) {
+          push(m,e.ts,'Доп. еда',{foods:foodsText(e.items),grams:r1(e.items.reduce((sum,i)=>sum+Math.max(0,i.grams-(i.left||0)),0)),
+            carbs:evCarbs(e),plan:r1(e.items.reduce((sum,i)=>sum+itemPlan(i),0))});
+        } else if (e.kind==='insulin') {
+          push(m,e.ts,'Подколка',{ins:e.units,bg:extraBg(e)});
+        }
+      }
+    }
+    return {
+      title:'История', widths:[16,12,20,50,20,20,20,22,20,20,16,15,22,16,15,22,16,15],
+      styles:{0:2,1:3,10:2,11:3,13:2,14:3,16:2,17:3},
+      headers:['Дата события','Время события','Событие','Продукты','Съедено, г','Углеводы съедено, г','Углеводы по плану, г','Доза по съеденному, расчёт, ед','Инсулин введено, ед','Сахар при уколе, ммоль/л','Дата замера','Время замера','Сахар после основного укола, ммоль/л','Дата замера после укола','Время замера после укола','Старый замер при еде','Дата связанного приёма','Время связанного приёма'],
+      rows:rows.sort((a,b)=>a.sort-b.sort).map(x=>x.row)
+    };
+  }
   if (kind === 'foods') return {
     title:'Продукты', widths:[38,22,22,22,23,42], styles:{4:4},
     headers:['Продукт','Углеводы, г/100 г','Белки, г/100 г','Жиры, г/100 г','Хвост после еды, ч:мин','Другие названия'],

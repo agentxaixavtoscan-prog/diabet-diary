@@ -45,6 +45,16 @@ const p=spawn(exe,['--headless=new','--disable-gpu','--no-first-run','--no-defau
  assert.equal(await evaluate("extraBg(curMeal().extras[0])?.v"),6.2);
  assert.equal(await evaluate("extraBg(curMeal().extras[0])?.at===curMeal().extras[0].ts"),true);
  console.log('Actual main insulin save and correction: Nightscout time tied to injection, not food');
+ // History export button uses the Android XLSX bridge even with a search filter.
+ await evaluate("window.exported=[]; Android.saveExcel=(name,b64)=>{window.exported.push({name,zip:atob(b64).slice(0,2)});return true}; S.tab='hist'; S.q='несуществующий фильтр'; render()");
+ for(const width of [320,360,430]){
+  await send('Emulation.setDeviceMetricsOverride',{width,height:720,deviceScaleFactor:1,mobile:true});
+  const b=await evaluate("(()=>{const el=document.querySelector('[data-act=exp][data-id=history]');const r=el.getBoundingClientRect();el.click();return {left:r.left,right:r.right,width:innerWidth,text:el.textContent}})()");
+  assert(b.left>=0&&b.right<=b.width);assert.equal(b.text,'Вся история в Excel');
+ }
+ const exported=await evaluate("window.exported");
+ assert.equal(exported.length,3);for(const f of exported){assert.match(f.name,/^diabet_history_.*\.xlsx$/);assert.equal(f.zip,'PK');}
+ console.log('History tab: Android Excel bridge, all history despite search, button fits 320/360/430 px');
  assert.deepEqual(jsDialogs,[]);assert.deepEqual(errors,[]);
  ws.close();console.log('UI PASS, no browser dialogs / uncaught exceptions');
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{p.kill();setTimeout(()=>{try{fs.rmSync(dir,{recursive:true,force:true})}catch{}},200);});

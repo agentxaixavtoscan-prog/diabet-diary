@@ -219,7 +219,7 @@ function histList() {
   });
   return (w.length ? prodStats(w) : '') + (panels.length ? panels.join('') : '<p class="muted">Ничего нет.</p>');
 }
-function viewHist() { return '<input id="hq" placeholder="Поиск по продукту, например: булочка" value="' + esc(S.q || '') + '"><div id="hlist">' + histList() + '</div>'; }
+function viewHist() { return '<button class="btn" type="button" data-act="exp" data-id="history">Вся история в Excel</button><div class="muted">Все записи за все дни, независимо от поиска.</div><input id="hq" placeholder="Поиск по продукту, например: булочка" value="' + esc(S.q || '') + '"><div id="hlist">' + histList() + '</div>'; }
 
 /* ===== продукты ===== */
 function tailDuration(minutes) {

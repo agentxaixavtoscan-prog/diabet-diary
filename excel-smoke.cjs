@@ -17,3 +17,38 @@ for(const n of ['[Content_Types].xml','_rels/.rels','xl/workbook.xml','xl/_rels/
 assert.match(book['xl/workbook.xml'],/name="Приёмы"/);assert.match(sheet,/autoFilter ref="A1:S3"/);assert.match(sheet,/topLeftCell="A2"/);assert.match(sheet,/Подколка/);assert.match(sheet,/Овсяная каша &amp; чай &lt;test&gt; 80\(−10\) г/);assert.match(sheet,/<c r="E3" s="0"><v>10\.5<\/v>/);assert.match(sheet,/<c r="F3" s="0"><v>12<\/v>/);assert.match(sheet,/<c r="J3" s="0"><v>1\.25<\/v>/);assert.match(sheet,/<c r="N2" s="0"><v>0\.5<\/v>/);assert.match(sheet,/<c r="M3" s="0"><v>5<\/v>/);assert.match(sheet,/<c r="N3" s="0"><v>0\.5<\/v>/);assert.match(sheet,/<c r="Q3" s="0"><v>0\.9<\/v>/);assert.match(empty['xl/worksheets/sheet1.xml'],/autoFilter ref="A1:S1"/);
 assert.match(sheet,/Сахар при основном уколе/);assert.match(sheet,/<c r="O3" s="0"><v>6\.2<\/v>/);assert.match(sheet,/<c r="S3" s="0"><v>9\.9<\/v>/);assert.match(sheet,/09:05 \/ 0,5 ед \/ 5,5/);
 console.log('Excel export smoke passed: native bridge, ZIP CRC, typed workbook cells, escaping, chronology, empty diary');
+
+// Distinct dated events, including an injection before food, a next-day correction,
+// an old injection without its recorded time, and an independent correction.
+vm.runInContext(read('cmd.js'),ctx);
+vm.runInContext(`S.q='несуществующий фильтр'; S.settings.token='PRIVATE_TEST_TOKEN';
+const at=(day,h,min)=>new Date(2026,11,day,h,min).getTime();
+S.meals=[
+ {ts:at(22,10,35),zone:'day',ratio:10,items:[{name:'Каша & чай <test>',grams:80,left:10,c100:15}],
+  extras:[{kind:'food',ts:at(22,11,0),items:[{name:'яблоко',grams:50,c100:10}]},
+          {kind:'insulin',ts:at(23,0,10),units:0.5,injectionBg:{v:8.8,at:at(23,0,10),ts:at(23,0,8)}}],
+  given:1.25,givenTs:at(22,10,33),injectionBg:{v:6.2,at:at(22,10,33),ts:at(22,10,31)},bg0:{v:9.9},bg2:{v:7.1,ts:at(22,12,33)}},
+ {ts:at(22,9,5),zone:'morning',ratio:null,items:[],extras:[{kind:'insulin',units:0.5,ts:at(22,9,5)}],injectionOnly:true,given:null},
+ {ts:at(22,8,1),zone:'morning',ratio:null,items:[{name:'хлеб',grams:30,c100:40}],extras:[],given:2}
+]; exportExcel('history');`,ctx);
+const history=unzip(saved[2].bytes), hs=history['xl/worksheets/sheet1.xml'];
+assert.match(saved[2].name,/^diabet_history_\d{4}-\d{2}-\d{2}\.xlsx$/);
+assert.match(history['xl/workbook.xml'],/name="История"/);
+assert.match(hs,/autoFilter ref="A1:R8"/);
+assert.doesNotMatch(hs,/PRIVATE_TEST_TOKEN|несуществующий фильтр/);
+assert.match(hs,/Каша &amp; чай &lt;test&gt; 70 г/);
+const report=vm.runInContext('JSON.stringify(excelReport("history"))',ctx), hr=JSON.parse(report);
+const rr=hr.rows;
+assert.deepEqual(rr.map(r=>r[2]),['Приём пищи','Основной укол','Подколка','Основной укол','Приём пищи','Доп. еда','Подколка']);
+assert.equal(rr[1][0],null);assert.equal(rr[1][1],null);assert.equal(rr[1][8],2);
+assert.equal(rr[2][9],null);assert.equal(rr[2][16],null);
+assert.equal(rr[3][8],1.25);assert.equal(rr[3][9],6.2);assert.equal(rr[3][12],7.1);
+assert.equal(rr[4][4],70);assert.equal(rr[4][5],10.5);assert.equal(rr[4][6],12);assert.equal(rr[4][15],9.9);assert.equal(rr[4][9],null);
+assert.equal(rr[5][5],5);assert.equal(rr[6][8],0.5);assert.equal(rr[6][9],8.8);assert.equal(rr[6][0],rr[6][16]+1);
+assert.equal(rr.reduce((s,r)=>s+(r[8]||0),0),4.25);
+assert.equal(rr.reduce((s,r)=>s+(r[5]||0),0),27.5);
+vm.runInContext("handle('экспорт истории');handle('история в эксель');S.meals=[];exportExcel('history')",ctx);
+assert.equal(saved.length,6);for(const r of saved.slice(2))assert.match(r.name,/^diabet_history_/);
+assert.match(unzip(saved[5].bytes)['xl/worksheets/sheet1.xml'],/autoFilter ref="A1:R1"/);
+if (process.env.HISTORY_TEST_XLSX) fs.writeFileSync(process.env.HISTORY_TEST_XLSX,saved[2].bytes);
+console.log('History export passed: event chronology across midnight, measured/legacy glucose, sums, blank unknown time, full unfiltered history, voice commands and empty diary.');
